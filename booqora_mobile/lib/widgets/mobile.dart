@@ -5,9 +5,10 @@ import 'package:flutter_animate/flutter_animate.dart';
 import '../core/theme.dart';
 import 'anim.dart';
 
-/// Standard mobile page: collapsing large title, optional actions/search/header,
-/// sliver content, and an optional floating action button.
-class MPage extends StatelessWidget {
+/// Standard mobile page: a compact pinned top bar (back + actions, with the title fading in
+/// once you scroll), a clear page title with its subtitle on its own line, an optional
+/// pinned header (search, tabs, chips), sliver content and an optional floating action.
+class MPage extends StatefulWidget {
   final String title;
   final String? subtitle;
   final List<Widget> actions;
@@ -31,45 +32,86 @@ class MPage extends StatelessWidget {
   });
 
   @override
+  State<MPage> createState() => _MPageState();
+}
+
+class _MPageState extends State<MPage> {
+  final _scroll = ScrollController();
+  bool _scrolled = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _scroll.addListener(() {
+      // The big title is ~48px tall: show the compact title once it has scrolled away.
+      final s = _scroll.hasClients && _scroll.offset > 40;
+      if (s != _scrolled) setState(() => _scrolled = s);
+    });
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final canPop = showBack || Navigator.of(context).canPop();
+    final w = widget;
+    final canPop = w.showBack || Navigator.of(context).canPop();
+    final hasBar = canPop || w.actions.isNotEmpty;
     final scroll = CustomScrollView(
+      controller: _scroll,
       physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
       slivers: [
-        SliverAppBar.large(
+        SliverAppBar(
           pinned: true,
-          stretch: true,
+          // Root tabs without actions get a slim bar; pages with back/actions a standard one.
+          toolbarHeight: hasBar ? 56 : 44,
           backgroundColor: AppColors.bg,
           surfaceTintColor: Colors.transparent,
-          automaticallyImplyLeading: canPop,
+          elevation: 0,
+          scrolledUnderElevation: 0,
+          shape: Border(bottom: BorderSide(color: _scrolled ? AppColors.border : Colors.transparent)),
+          automaticallyImplyLeading: false,
           leading: canPop ? const _BackButton() : null,
-          title: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-            Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
-          ]),
-          actions: [...actions, const SizedBox(width: 8)],
-          bottom: subtitle == null
-              ? null
-              : PreferredSize(
-                  preferredSize: const Size.fromHeight(22),
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: Text(subtitle!, style: const TextStyle(color: AppColors.muted, fontSize: 13)),
-                    ),
-                  ),
-                ),
+          titleSpacing: canPop ? 0 : 20,
+          title: AnimatedOpacity(
+            opacity: _scrolled ? 1 : 0,
+            duration: const Duration(milliseconds: 180),
+            child: Text(w.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: AppColors.ink)),
+          ),
+          actions: [...w.actions, const SizedBox(width: 8)],
         ),
-        if (header != null)
-          SliverPersistentHeader(pinned: true, delegate: _PinnedHeader(header!, headerHeight)),
-        ...slivers,
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(20, hasBar ? 2 : 4, 20, w.subtitle == null ? 10 : 14),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(
+                w.title,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 28, height: 1.15, fontWeight: FontWeight.w800, letterSpacing: -0.4, color: AppColors.ink),
+              ),
+              if (w.subtitle != null) ...[
+                const SizedBox(height: 4),
+                Text(w.subtitle!, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: AppColors.muted, fontSize: 14, height: 1.35)),
+              ],
+            ]),
+          ),
+        ),
+        if (w.header != null) SliverPersistentHeader(pinned: true, delegate: _PinnedHeader(w.header!, w.headerHeight)),
+        ...w.slivers,
         const SliverToBoxAdapter(child: SizedBox(height: 110)),
       ],
     );
     return Scaffold(
       backgroundColor: AppColors.bg,
-      floatingActionButton: fab,
-      body: onRefresh == null ? scroll : RefreshIndicator(onRefresh: onRefresh!, color: AppColors.primary, child: scroll),
+      floatingActionButton: w.fab,
+      body: SafeArea(
+        bottom: false,
+        child: w.onRefresh == null ? scroll : RefreshIndicator(onRefresh: w.onRefresh!, color: AppColors.primary, child: scroll),
+      ),
     );
   }
 }

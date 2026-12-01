@@ -44,23 +44,16 @@ class AppShell extends StatelessWidget {
     return Scaffold(
       extendBody: true,
       backgroundColor: AppColors.bg,
+      // Every tab stays alive (scroll position, filters), but only the current one is on
+      // stage: inactive tabs are Offstage, so they can never cover the active tab or catch
+      // its taps. The tab you switch to fades in.
       body: Stack(children: [
         for (var i = 0; i < children.length; i++)
-          IgnorePointer(
-            ignoring: i != shell.currentIndex,
+          Offstage(
+            offstage: i != shell.currentIndex,
             child: TickerMode(
               enabled: i == shell.currentIndex,
-              child: AnimatedOpacity(
-                opacity: i == shell.currentIndex ? 1 : 0,
-                duration: const Duration(milliseconds: 260),
-                curve: Curves.easeOut,
-                child: AnimatedScale(
-                  scale: i == shell.currentIndex ? 1 : 0.985,
-                  duration: const Duration(milliseconds: 300),
-                  curve: Curves.easeOutCubic,
-                  child: children[i],
-                ),
-              ),
+              child: _TabFadeIn(active: i == shell.currentIndex, child: children[i]),
             ),
           ),
       ]),
@@ -114,6 +107,39 @@ class AppShell extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Fades and settles a tab in each time it becomes the active tab. The child keeps its
+/// element (and state) because the widget structure never changes.
+class _TabFadeIn extends StatefulWidget {
+  final bool active;
+  final Widget child;
+  const _TabFadeIn({required this.active, required this.child});
+
+  @override
+  State<_TabFadeIn> createState() => _TabFadeInState();
+}
+
+class _TabFadeInState extends State<_TabFadeIn> with SingleTickerProviderStateMixin {
+  late final _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 280), value: 1);
+  late final _fade = CurvedAnimation(parent: _c, curve: Curves.easeOut);
+  late final _scale = Tween<double>(begin: 0.985, end: 1).animate(CurvedAnimation(parent: _c, curve: Curves.easeOutCubic));
+
+  @override
+  void didUpdateWidget(covariant _TabFadeIn old) {
+    super.didUpdateWidget(old);
+    if (widget.active && !old.active) _c.forward(from: 0);
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      FadeTransition(opacity: _fade, child: ScaleTransition(scale: _scale, child: widget.child));
 }
 
 class _CreateButton extends StatelessWidget {
