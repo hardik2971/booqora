@@ -116,12 +116,17 @@ class _ProductView extends StatelessWidget {
     final archived = p.s('status') == 'archived';
     final idx = _tabs.indexOf(tab);
     final main = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      PillTabs(
-        tabs: _tabLabels,
-        index: idx,
-        badges: [data['stock']!.length, null, null, null, null, downtimes.where((d) => {'scheduled', 'started'}.contains(d.s('status'))).length, null, null],
-        onChanged: (i) => context.go('/inventory/products/${p.id}?tab=${_tabs[i]}'),
-      ).enter(1),
+      Builder(builder: (context) {
+        // Sales items and services are never rented out, so they have no downtime.
+        final shown = [for (var i = 0; i < _tabs.length; i++) if (_tabs[i] != 'downtime' || p.s('type', 'rental') == 'rental') i];
+        final badges = [p.s('trackingType', 'trackable') == 'bulk' ? p.i('quantity') : data['stock']!.length, null, null, null, null, downtimes.where((d) => {'scheduled', 'started'}.contains(d.s('status'))).length, null, null];
+        return PillTabs(
+          tabs: [for (final i in shown) _tabLabels[i]],
+          index: shown.indexOf(idx) < 0 ? 0 : shown.indexOf(idx),
+          badges: [for (final i in shown) badges[i]],
+          onChanged: (i) => context.go('/inventory/products/${p.id}?tab=${_tabs[shown[i]]}'),
+        );
+      }).enter(1),
       const SizedBox(height: 20),
       AnimatedSwitcher(
         duration: const Duration(milliseconds: 250),

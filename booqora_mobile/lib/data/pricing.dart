@@ -119,14 +119,31 @@ class Pricing {
     final total = product.i('quantity');
     final bufBefore = Duration(minutes: (product.n('bufferBefore') * 60).round());
     final bufAfter = Duration(minutes: (product.n('bufferAfter') * 60).round());
+    final isSale = product.s('type', 'rental') == 'sale';
+    final now = DateTime.now();
     var used = 0;
     for (final o in orders) {
       if (o.id == excludeOrderId || !holding.contains(o.s('status'))) continue;
-      final s = o.d('startsAt');
+      var s = o.d('startsAt');
       var e = o.d('stopsAt');
       if (s == null || e == null) continue;
-      // A late rental (picked up, not yet returned) keeps holding stock until it is returned.
-      if (o.s('status') == 'started' && e.isBefore(DateTime.now()) && e.isBefore(end)) e = end;
+      final started = o.s('status') == 'started';
+      if (isSale) {
+        // Sold items are removed from `quantity` when they are picked up (server trigger),
+        // and a reserved sale never comes back, so it holds stock indefinitely.
+        if (started) continue;
+        e = DateTime(9999);
+      } else if (started) {
+        // Picked up early: the units are out from the actual pickup, not the booked start.
+        final picked = o.d('pickedUpAt');
+        if (picked != null && picked.isBefore(s)) {
+          s = picked;
+        } else if (s.isAfter(now)) {
+          s = now;
+        }
+        // A late rental (picked up, not yet returned) keeps holding stock until it is returned.
+        if (e.isBefore(now) && e.isBefore(end)) e = end;
+      }
       if (!overlaps(start.subtract(bufAfter), end.add(bufBefore), s, e)) continue;
       for (final l in o.maps('lines')) {
         if (l['productId'] == product.id) used += ((l['qty'] as num?) ?? 0).toInt();

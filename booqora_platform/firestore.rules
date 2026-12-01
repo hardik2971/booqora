@@ -83,31 +83,10 @@ service cloud.firestore {
         allow write: if canWrite(wid);
       }
 
-      // Orders: staff full access; storefront visitors may create online draft requests.
+      // Orders: staff only. Storefront bookings are created by the `onlineOrder` Cloud Function,
+      // which prices, taxes, stock-checks and numbers them on the server (Admin SDK bypasses rules).
       match /orders/{id} {
-        allow read, update, delete: if isMember(wid);
-        allow create: if isMember(wid) || (
-          signedIn()
-          && get(wsPath(wid)).data.get('settings', {}).get('store', {}).get('enabled', true) != false
-          && request.resource.data.source == 'online'
-          && request.resource.data.status == 'draft'
-          && request.resource.data.paid == 0
-          && request.resource.data.number == null
-          && request.resource.data.customerName is string
-          && request.resource.data.customerName.size() > 0
-          && request.resource.data.customerName.size() < 200
-          && request.resource.data.customerEmail is string
-          && request.resource.data.customerEmail.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$')
-          && request.resource.data.lines is list
-          && request.resource.data.lines.size() > 0
-          && request.resource.data.lines.size() <= 100
-          && request.resource.data.total is number
-          && request.resource.data.keys().hasOnly([
-               'source', 'status', 'paymentStatus', 'number', 'customerName', 'customerEmail',
-               'customerPhone', 'deliveryAddress', 'fulfillment', 'startsAt', 'stopsAt', 'lines',
-               'subtotal', 'discountTotal', 'taxTotal', 'total', 'deposit', 'paid', 'due',
-               'itemCount', 'note', 'tags', 'createdAt', 'updatedAt'])
-        );
+        allow read, create, update, delete: if isMember(wid);
       }
 
       // Everything else in the workspace: members only (members collection excluded).

@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:web/web.dart' as web;
@@ -8,6 +9,64 @@ import 'package:web/web.dart' as web;
 import '../../core/format.dart';
 import '../../data/db.dart';
 import '../../data/pricing.dart';
+import 'storefront_account.dart';
+
+/// Error from the online-order function, with any unavailable items.
+class StoreOrderException implements Exception {
+  final String message;
+  final List<Map<String, dynamic>> problems;
+  StoreOrderException(this.message, {this.problems = const []});
+  @override
+  String toString() => message;
+}
+
+/// Server-calculated prices for the visitor's cart.
+class StoreQuote {
+  final List<Map<String, dynamic>> lines;
+  final List<Map<String, dynamic>> problems;
+  final String couponCode;
+  final String? couponMessage;
+  final num subtotal, discountTotal, couponDiscount, discountPercent, taxTotal, total, deposit;
+  final bool pricesIncludeTax;
+
+  StoreQuote({
+    required this.lines,
+    required this.problems,
+    required this.couponCode,
+    required this.couponMessage,
+    required this.subtotal,
+    required this.discountTotal,
+    required this.couponDiscount,
+    required this.discountPercent,
+    required this.taxTotal,
+    required this.total,
+    required this.deposit,
+    required this.pricesIncludeTax,
+  });
+
+  factory StoreQuote.from(Map<String, dynamic> m) {
+    final t = Map<String, dynamic>.from(m['totals'] as Map? ?? {});
+    num n(String k) => (t[k] as num?) ?? 0;
+    List<Map<String, dynamic>> list(dynamic v) => v is List ? [for (final e in v) if (e is Map) Map<String, dynamic>.from(e)] : [];
+    return StoreQuote(
+      lines: list(m['lines']),
+      problems: list(m['problems']),
+      couponCode: (m['couponCode'] ?? '').toString(),
+      couponMessage: m['couponMessage'] as String?,
+      subtotal: n('subtotal'),
+      discountTotal: n('discountTotal'),
+      couponDiscount: n('couponDiscount'),
+      discountPercent: n('discountPercent'),
+      taxTotal: n('taxTotal'),
+      total: n('total'),
+      deposit: n('deposit'),
+      pricesIncludeTax: t['pricesIncludeTax'] == true,
+    );
+  }
+
+  /// Quantity requested for a product that is not available, or null.
+  Map<String, dynamic>? problemFor(String productId) => problems.where((p) => p['productId'] == productId).firstOrNull;
+}
 
 /// One line in the visitor's cart.
 class CartLine {
@@ -104,12 +163,19 @@ class StoreData extends ChangeNotifier {
     if (_loadedAt != null && DateTime.now().difference(_loadedAt!) > const Duration(minutes: 3)) load();
   }
 
+  /// Finds a product by its document id or by its URL slug.
   Doc? product(String id) {
     for (final p in products) {
       if (p.id == id) return p;
     }
+    for (final p in products) {
+      if (p.s('slug').isNotEmpty && p.s('slug') == id) return p;
+    }
     return null;
   }
+
+  /// Path segment used in product links: the slug when set, otherwise the id.
+  static String linkId(Doc p) => p.s('slug').isNotEmpty ? p.s('slug') : p.id;
 
   List<Doc> get visibleProducts {
     final q = query.trim().toLowerCase();
@@ -153,18 +219,40 @@ class StoreData extends ChangeNotifier {
   }
 
   // ---------------- Period ----------------
+  /// Earliest bookable moment: now, rounded up to the next quarter hour.
+  static DateTime get earliestStart {
+    final n = DateTime.now().add(const Duration(minutes: 1));
+    final q = ((n.minute + 14) ~/ 15) * 15;
+    return DateTime(n.year, n.month, n.day, n.hour).add(Duration(minutes: q));
+  }
+
+  /// Message for an impossible period the visitor picked (cleared on the next change).
+  String? periodNotice;
+
   void setPeriod({DateTime? from, DateTime? until}) {
+    periodNotice = null;
     if (from != null) {
       final dur = end.difference(start);
+      final min = earliestStart;
+      if (from.isBefore(min)) {
+        from = min;
+        periodNotice = 'Pickup can\'t be in the past — moved to ${Fmt.dateTime(min)}.';
+      }
       start = from;
       if (!end.isAfter(start)) end = start.add(dur.inMinutes > 0 ? dur : const Duration(days: 1));
     }
-    if (until != null) end = until;
+    if (until != null) {
+      if (!until.isAfter(start)) {
+        periodNotice = 'The return must be after the pickup (${Fmt.dateTime(start)}).';
+      } else {
+        end = until;
+      }
+    }
     _persist();
     notifyListeners();
   }
 
-  bool get periodValid => end.isAfter(start);
+  bool get periodValid => end.isAfter(start) && !start.isBefore(DateTime.now().subtract(const Duration(minutes: 5)));
 
   String get periodLabel => '${Fmt.dateTime(start)}  →  ${Fmt.dateTime(end)}';
 
@@ -210,6 +298,44 @@ class StoreData extends ChangeNotifier {
     notifyListeners();
   }
 
+  // ---------------- Server quote (tax, coupon, discount, deposit, stock) ----------------
+  /// Coupon the visitor applied in checkout (uppercase), or ''.
+  String couponCode = '';
+
+  Future<Map<String, dynamic>> _callOrder(Map<String, dynamic> extra) async {
+    try {
+      // Through the store-account app so a signed-in customer books under their account.
+      final fn = await StoreAccount.instance.functions();
+      final r = await fn.httpsCallable('onlineOrder', options: HttpsCallableOptions(timeout: const Duration(seconds: 60))).call({
+        'slug': slug,
+        'start': start.toIso8601String(),
+        'end': end.toIso8601String(),
+        'lines': [for (final l in cart) {'productId': l.productId, 'qty': l.qty}],
+        ...extra,
+      });
+      return Map<String, dynamic>.from(r.data as Map);
+    } on FirebaseFunctionsException catch (e) {
+      throw StoreOrderException(e.message ?? 'Something went wrong', problems: _problems((e.details as Map?)?['problems']));
+    }
+  }
+
+  static List<Map<String, dynamic>> _problems(dynamic v) =>
+      v is List ? [for (final p in v) if (p is Map) Map<String, dynamic>.from(p)] : const [];
+
+  /// Prices the current cart on the server: lines with tax, coupon, discount, deposit and
+  /// any items that are not available for the chosen dates.
+  Future<StoreQuote> quote({String? coupon, String? email, String fulfillment = 'pickup'}) async {
+    if (cart.isEmpty) throw StoreOrderException('Your cart is empty');
+    if (!periodValid) throw StoreOrderException('The return date must be after the pickup date');
+    final m = await _callOrder({
+      'mode': 'quote',
+      'fulfillment': fulfillment,
+      'couponCode': (coupon ?? couponCode).trim().toUpperCase(),
+      if (email != null && email.trim().isNotEmpty) 'customer': {'email': email.trim()},
+    });
+    return StoreQuote.from(m);
+  }
+
   // ---------------- Checkout ----------------
   Future<void> submit({
     required String name,
@@ -219,74 +345,42 @@ class StoreData extends ChangeNotifier {
     required Map<String, dynamic> address,
     required String note,
   }) async {
-    if (cart.isEmpty) throw Exception('Your cart is empty');
-    if (!periodValid) throw Exception('The return date must be after the pickup date');
+    if (cart.isEmpty) throw StoreOrderException('Your cart is empty');
+    if (!periodValid) throw StoreOrderException('The return date must be after the pickup date');
+    // Anonymous session so the visitor can pay for the order afterwards.
     final auth = FirebaseAuth.instance;
     if (auth.currentUser == null) await auth.signInAnonymously();
 
-    final lines = <Map<String, dynamic>>[];
-    var i = 0;
-    for (final l in cart) {
-      final p = product(l.productId);
-      if (p == null) continue;
-      final unit = _r(unitPrice(p));
-      final images = p.l<String>('imageUrls');
-      lines.add({
-        'id': 'l${DateTime.now().microsecondsSinceEpoch}${i++}',
-        'kind': 'product',
-        'productId': p.id,
-        'name': p.s('name'),
-        'qty': l.qty,
-        'unitPrice': unit,
-        'periods': periodsFor(p),
-        'total': _r(unit * l.qty),
-        'taxRate': 0,
-        'imageUrl': images.isEmpty ? '' : images.first,
-      });
-    }
-    final sub = _r(lines.fold<num>(0, (s, l) => s + (l['total'] as num)));
-    final dep = depositTotal;
-    final items = lines.fold<int>(0, (s, l) => s + (l['qty'] as int));
-    final data = <String, dynamic>{
-      'source': 'online',
-      'status': 'draft',
-      'paymentStatus': 'payment_due',
-      'number': null,
-      'customerName': name,
-      'customerEmail': email,
-      'customerPhone': phone,
-      'deliveryAddress': address,
+    final m = await _callOrder({
+      'mode': 'place',
+      'couponCode': couponCode,
+      'customer': {'name': name, 'email': email, 'phone': phone},
       'fulfillment': fulfillment,
-      'startsAt': Timestamp.fromDate(start),
-      'stopsAt': Timestamp.fromDate(end),
-      'lines': lines,
-      'subtotal': sub,
-      'discountTotal': 0,
-      'taxTotal': 0,
-      'total': sub,
-      'deposit': dep,
-      'paid': 0,
-      'due': sub,
-      'itemCount': items,
+      'address': address,
       'note': note,
-      'tags': <String>[],
-      'createdAt': FieldValue.serverTimestamp(),
-      'updatedAt': FieldValue.serverTimestamp(),
-    };
-    final ref = await _fs.collection('workspaces').doc(workspaceId).collection('orders').add(data);
+    });
+    final q = StoreQuote.from(m);
     lastOrder = {
-      'orderId': ref.id,
-      'workspaceId': workspaceId,
+      'orderId': m['orderId'],
+      'workspaceId': (m['workspaceId'] ?? workspaceId).toString(),
+      'number': m['number'],
       'name': name,
       'email': email,
-      'lines': lines,
-      'total': sub,
-      'deposit': dep,
+      'lines': q.lines,
+      'subtotal': q.subtotal,
+      'discountTotal': q.discountTotal,
+      'couponCode': q.couponCode,
+      'taxTotal': q.taxTotal,
+      'pricesIncludeTax': q.pricesIncludeTax,
+      'total': q.total,
+      'deposit': q.deposit,
       'start': start,
       'end': end,
       'fulfillment': fulfillment,
+      'note': note,
     };
     cart.clear();
+    couponCode = '';
     _persist();
     notifyListeners();
   }

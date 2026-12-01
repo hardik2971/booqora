@@ -641,6 +641,11 @@ class _OrderEditorPageState extends State<OrderEditorPage> {
         Session.instance.markOnboarding('order').catchError((_) {});
       } else {
         id = _id!;
+        // Older web orders were created without a number: give them one once they leave draft.
+        if (_number <= 0 && st != 'draft') {
+          _number = await Db.nextNumber('order');
+          data['number'] = _number;
+        }
         await Db.update(C.orders, id, data, label: 'Order ${_number > 0 ? '#$_number' : 'web order'}');
         data['number'] = _number;
       }

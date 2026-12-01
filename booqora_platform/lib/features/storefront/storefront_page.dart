@@ -8,13 +8,16 @@ import '../../data/db.dart';
 import '../../widgets/anim.dart';
 import '../../widgets/common.dart';
 import '../../widgets/inputs.dart';
+import 'storefront_account.dart';
 import 'storefront_cart.dart';
 import 'storefront_data.dart';
 
 class StorefrontPage extends StatefulWidget {
   final String slug;
   final String? productId;
-  const StorefrontPage({super.key, required this.slug, this.productId});
+  /// Shows the customer account page (sign in / create account / My orders).
+  final bool account;
+  const StorefrontPage({super.key, required this.slug, this.productId, this.account = false});
 
   @override
   State<StorefrontPage> createState() => _StorefrontPageState();
@@ -54,7 +57,9 @@ class _StorefrontPageState extends State<StorefrontPage> {
 
   void goHome() => context.go('/s/${widget.slug}');
 
-  void openProduct(Doc p) => context.go('/s/${widget.slug}/p/${p.id}');
+  void openAccount() => context.go('/s/${widget.slug}/account');
+
+  void openProduct(Doc p) => context.go('/s/${widget.slug}/p/${StoreData.linkId(p)}');
 
   void addToCart(Doc p, [int qty = 1]) {
     data.add(p, qty);
@@ -96,9 +101,15 @@ class _StorefrontPageState extends State<StorefrontPage> {
         }
         final pid = widget.productId;
         final product = pid == null ? null : data.product(pid);
-        _setTitle(product == null ? (data.str('seoTitle').isNotEmpty ? data.str('seoTitle') : data.name) : '${product.s('name')} · ${data.name}');
+        _setTitle(widget.account
+            ? 'My account · ${data.name}'
+            : product == null
+                ? (data.str('seoTitle').isNotEmpty ? data.str('seoTitle') : data.name)
+                : '${product.s('name')} · ${data.name}');
         Widget body;
-        if (data.lastOrder != null) {
+        if (widget.account) {
+          body = StoreAccountView(data: data, onShop: goHome);
+        } else if (data.lastOrder != null) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (_scroll.hasClients && _scroll.offset > 0) {
               _scroll.animateTo(0, duration: const Duration(milliseconds: 400), curve: Curves.easeOutCubic);
@@ -252,6 +263,8 @@ class _TopBar extends StatelessWidget {
                   SizedBox(width: w > 1000 ? 340 : 240, child: _SearchBox(page: page)),
                   const SizedBox(width: 12),
                 ],
+                StoreAccountButton(data: data, onOpen: page.openAccount),
+                const SizedBox(width: 8),
                 _CartButton(count: data.cartCount, color: data.brand, onTap: page.openCart),
               ]),
             ),
@@ -627,7 +640,7 @@ class PeriodPicker extends StatelessWidget {
     final until = DateTimeField(
       label: 'Rent until',
       value: data.end,
-      firstDate: DateTime.now(),
+      firstDate: DateTime(data.start.year, data.start.month, data.start.day),
       onChanged: (v) {
         if (v != null) data.setPeriod(until: v);
       },
@@ -652,12 +665,16 @@ class PeriodPicker extends StatelessWidget {
         }),
         AnimatedSize(
           duration: const Duration(milliseconds: 200),
-          child: data.periodValid
-              ? const SizedBox(width: double.infinity)
-              : const Padding(
-                  padding: EdgeInsets.only(top: 10),
-                  child: Text('The return date must be after the pickup date.', style: TextStyle(color: AppColors.danger, fontSize: 13)),
-                ),
+          child: data.periodNotice != null || !data.periodValid
+              ? Padding(
+                  padding: const EdgeInsets.only(top: 10),
+                  child: Text(
+                    data.periodNotice ??
+                        (data.end.isAfter(data.start) ? 'The pickup time has passed. Please choose a new pickup time.' : 'The return date must be after the pickup date.'),
+                    style: TextStyle(color: data.periodValid ? AppColors.warning : AppColors.danger, fontSize: 13),
+                  ),
+                )
+              : const SizedBox(width: double.infinity),
         ),
       ]),
     );

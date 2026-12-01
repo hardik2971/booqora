@@ -90,6 +90,7 @@ GoRouter buildRouter(Session session) => GoRouter(
         _r('/welcome', (_) => const WorkspaceOnboardingPage()),
         _r('/pay/return', (s) => PayReturnPage(params: s.uri.queryParameters)),
         _r('/s/:slug', (s) => StorefrontPage(slug: s.pathParameters['slug']!)),
+        _r('/s/:slug/account', (s) => StorefrontPage(slug: s.pathParameters['slug']!, account: true)),
         _r('/s/:slug/p/:pid', (s) => StorefrontPage(slug: s.pathParameters['slug']!, productId: s.pathParameters['pid'])),
         ShellRoute(
           navigatorKey: _shellKey,

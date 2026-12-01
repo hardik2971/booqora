@@ -1,11 +1,11 @@
 // Booqora Cloud Functions — payments (Razorpay, Stripe, PayPal) and email (SMTP).
 // All provider secrets are read from Google Secret Manager; nothing secret ships to the browser.
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
-import { onDocumentCreated } from 'firebase-functions/v2/firestore';
+import { onDocumentCreated, onDocumentUpdated } from 'firebase-functions/v2/firestore';
 import { setGlobalOptions, logger } from 'firebase-functions/v2';
 import { defineSecret } from 'firebase-functions/params';
 import { initializeApp } from 'firebase-admin/app';
-import { getFirestore, FieldValue } from 'firebase-admin/firestore';
+import { getFirestore, FieldValue, Timestamp } from 'firebase-admin/firestore';
 import crypto from 'node:crypto';
 // Heavy SDKs are loaded on first use (faster cold starts and deploy discovery).
 const loadStripe = async () => new (await import('stripe')).default(STRIPE_SECRET_KEY.value());
@@ -446,6 +446,465 @@ export const sendEmail = onCall({ secrets: MAIL_SECRETS }, async (req) => {
 });
 
 // =====================================================================
+// Online store orders — priced, taxed, stock-checked and numbered on the server.
+// Mirrors lib/data/pricing.dart so the storefront and the order editor agree.
+// =====================================================================
+const UNIT_HOURS = { hour: 1, day: 24, week: 168, month: 720 };
+const HOLDING = new Set(['reserved', 'started']);
+
+function periods(start, end, per) {
+  if (!start || !end || end <= start) return 1;
+  const hours = (end - start) / 3600000;
+  return Math.max(1, Math.ceil(hours / (UNIT_HOURS[per] || 24)));
+}
+
+function structurePrice(st, start, end) {
+  let p = periods(start, end, st.interval || 'day');
+  const min = Number(st.minimum) || 0;
+  if (p < min) p = min;
+  const tiers = [...(st.tiers || [])].sort((a, b) => (Number(a.upTo) || 0) - (Number(b.upTo) || 0));
+  if (!tiers.length) return 0;
+  for (const t of tiers) if (p <= (Number(t.upTo) || 0)) return Number(t.price) || 0;
+  const last = tiers[tiers.length - 1];
+  const lastUpTo = Number(last.upTo) || 1, lastPrice = Number(last.price) || 0;
+  return lastPrice + (p - lastUpTo) * (lastUpTo === 0 ? 0 : lastPrice / lastUpTo);
+}
+
+function unitPrice(p, start, end, structure) {
+  if (p.chargeEnabled === false) return 0;
+  const base = Number(p.price) || 0;
+  const type = p.type || 'rental';
+  switch (p.pricingMethod || 'flat') {
+    case 'fixed': return base;
+    case 'none': return 0;
+    case 'structure':
+      if (structure) return structurePrice(structure, start, end);
+      return base * periods(start, end, p.pricePer || 'day');
+    default:
+      if (type === 'sale' || type === 'service') return base;
+      return base * periods(start, end, p.pricePer || 'day');
+  }
+}
+
+const toDate = (v) => (v?.toDate ? v.toDate() : v ? new Date(v) : null);
+
+/** Units of a product free in [start, end) — same rules as Pricing.available in the apps. */
+function availableUnits(pid, p, start, end, orders, downtimes) {
+  const now = new Date();
+  const isSale = (p.type || 'rental') === 'sale';
+  const bufBefore = (Number(p.bufferBefore) || 0) * 3600000;
+  const bufAfter = (Number(p.bufferAfter) || 0) * 3600000;
+  let used = 0;
+  for (const o of orders) {
+    const st = o.status;
+    if (!HOLDING.has(st)) continue;
+    let s = toDate(o.startsAt), e = toDate(o.stopsAt);
+    if (!s || !e) continue;
+    if (isSale) {
+      if (st === 'started') continue; // already deducted from stock at pickup
+      e = new Date(8640000000000000); // a sold item never comes back
+    } else if (st === 'started') {
+      const picked = toDate(o.pickedUpAt);
+      if (picked && picked < s) s = picked; // picked up early: out from the pickup
+      else if (s > now) s = now;
+      if (e < now && e < end) e = end; // late: holds stock until returned
+    }
+    if (!(new Date(start - bufAfter) < e && s < new Date(+end + bufBefore))) continue;
+    for (const l of o.lines || []) if (l.productId === pid) used += Number(l.qty) || 0;
+  }
+  for (const d of downtimes) {
+    if (d.productId !== pid || !['scheduled', 'started'].includes(d.status)) continue;
+    const s = toDate(d.startsAt), e = toDate(d.endsAt) || new Date('2100-01-01');
+    if (s && start < e && s < end) used += Number(d.quantity) || 1;
+  }
+  return Math.trunc(Number(p.quantity) || 0) - used;
+}
+
+function couponError(c, subtotal, eligible, now) {
+  if (!c) return 'This coupon code is not valid';
+  if (c.active === false) return 'This coupon is not active';
+  const s = toDate(c.startsAt), e = toDate(c.endsAt);
+  if (s && s > now) return 'This coupon is not valid yet';
+  if (e && e < now) return 'This coupon has expired';
+  if ((Number(c.maxUses) || 0) > 0 && (Number(c.uses) || 0) >= Number(c.maxUses)) return 'This coupon has reached its usage limit';
+  if ((Number(c.minimumSpend) || 0) > 0 && subtotal < Number(c.minimumSpend)) return `A minimum spend of ${Number(c.minimumSpend).toFixed(2)} is required`;
+  if (eligible <= 0) return 'No products in your cart are eligible for this coupon';
+  return null;
+}
+
+/** Builds the full priced order for a storefront cart. Throws HttpsError on invalid input. */
+async function priceOnlineOrder(wid, ws, input, account = null) {
+  const start = new Date(input.start), end = new Date(input.end);
+  if (isNaN(start) || isNaN(end) || end <= start) throw new HttpsError('invalid-argument', 'The return date must be after the pickup date');
+  if (start < new Date(Date.now() - 5 * 60000)) throw new HttpsError('invalid-argument', 'The pickup time has already passed. Please choose a new time.');
+  const cart = (Array.isArray(input.lines) ? input.lines : [])
+    .map((l) => ({ productId: String(l?.productId || ''), qty: Math.trunc(Number(l?.qty) || 0) }))
+    .filter((l) => l.productId && l.qty > 0);
+  if (!cart.length) throw new HttpsError('invalid-argument', 'Your cart is empty');
+  if (cart.length > 100 || cart.some((l) => l.qty > 1000)) throw new HttpsError('invalid-argument', 'Too many items');
+
+  const W = (c) => db.collection(`workspaces/${wid}/${c}`);
+  const ids = [...new Set(cart.map((l) => l.productId))];
+  const [prodSnaps, taxSnap, ordSnap, dtSnap] = await Promise.all([
+    db.getAll(...ids.map((id) => W('products').doc(id))),
+    W('taxProfiles').get(),
+    W('orders').where('status', 'in', ['reserved', 'started']).get(),
+    W('downtimes').get(),
+  ]);
+  const products = {};
+  for (const s of prodSnaps) {
+    const p = s.data();
+    if (!s.exists || p.showInStore === false || (p.status || 'active') === 'archived') throw new HttpsError('failed-precondition', 'An item in your cart is no longer available. Please refresh the store.');
+    products[s.id] = p;
+  }
+  const taxRates = Object.fromEntries(taxSnap.docs.map((d) => [d.id, Number(d.data().rate) || 0]));
+  const structIds = [...new Set(Object.values(products).filter((p) => p.pricingMethod === 'structure' && p.pricingStructureId).map((p) => p.pricingStructureId))];
+  const structs = {};
+  if (structIds.length) for (const s of await db.getAll(...structIds.map((id) => W('pricingStructures').doc(id)))) if (s.exists) structs[s.id] = s.data();
+  const orders = ordSnap.docs.map((d) => d.data());
+  const downtimes = dtSnap.docs.map((d) => d.data());
+
+  // Merge duplicate cart lines, then price each one.
+  const merged = new Map();
+  for (const l of cart) merged.set(l.productId, (merged.get(l.productId) || 0) + l.qty);
+  const lines = [], problems = [];
+  let i = 0;
+  for (const [pid, qty] of merged) {
+    const p = products[pid];
+    const unit = round2(unitPrice(p, start, end, structs[p.pricingStructureId]));
+    const type = p.type || 'rental';
+    if (type !== 'service') {
+      const avail = availableUnits(pid, p, start, end, orders, downtimes);
+      if (qty > avail && p.allowShortage !== true) {
+        problems.push({ productId: pid, name: p.name || 'Item', requested: qty, available: Math.max(0, avail) });
+      }
+    }
+    const images = Array.isArray(p.imageUrls) ? p.imageUrls : [];
+    lines.push({
+      id: `l${Date.now()}${i++}`, kind: 'product', productId: pid, name: p.name || 'Item', qty,
+      unitPrice: unit,
+      periods: type === 'rental' && (p.pricingMethod || 'flat') !== 'fixed' ? periods(start, end, p.pricePer || 'day') : 1,
+      total: round2(unit * qty),
+      taxRate: p.taxable === false ? 0 : taxRates[p.taxProfileId] || 0,
+      imageUrl: images[0] || '',
+    });
+  }
+  // Delivery fee from Online store → Fulfillment (free above the threshold).
+  const ff = ws?.settings?.fulfillment || {};
+  const fulfillment = input.fulfillment === 'delivery' ? 'delivery' : 'pickup';
+  const goods = round2(lines.reduce((a, l) => a + l.total, 0));
+  const fee = Number(ff.deliveryFee) || 0, freeAbove = Number(ff.freeDeliveryThreshold) || 0;
+  if (fulfillment === 'delivery' && fee > 0 && !(freeAbove > 0 && goods >= freeAbove)) {
+    lines.push({ id: `l${Date.now()}d`, kind: 'custom', name: 'Delivery', qty: 1, unitPrice: round2(fee), periods: 1, total: round2(fee), taxRate: 0, imageUrl: '' });
+  }
+  const subtotal = round2(lines.reduce((a, l) => a + l.total, 0));
+
+  // Existing customer (matched by e-mail) — their discount and deposit preferences apply.
+  const email = String(input.customer?.email || '').trim();
+  let customer = account;
+  if (!customer && isEmail(email)) {
+    for (const e of [...new Set([email, email.toLowerCase()])]) {
+      const q = await W('customers').where('email', '==', e).limit(1).get();
+      if (!q.empty) { customer = { id: q.docs[0].id, ...q.docs[0].data() }; break; }
+    }
+  }
+
+  // Coupon.
+  const code = String(input.couponCode || '').trim().toUpperCase();
+  let coupon = null, couponDiscount = 0, couponMessage = null;
+  if (code) {
+    const q = await W('coupons').where('code', '==', code).limit(1).get();
+    const c = q.empty ? null : { id: q.docs[0].id, ...q.docs[0].data() };
+    const eligible = !c ? 0 : (c.eligible || 'all') === 'all' ? subtotal : lines.reduce((a, l) => {
+      const p = products[l.productId];
+      if (!p) return a;
+      const ok = c.eligible === 'products' ? (c.productIds || []).includes(l.productId) : (p.collectionIds || []).some((x) => (c.collectionIds || []).includes(x));
+      return ok ? a + l.total : a;
+    }, 0);
+    couponMessage = couponError(c, subtotal, eligible, new Date());
+    if (!couponMessage && c.onePerCustomer && customer) {
+      const used = await W('orders').where('customerId', '==', customer.id).get();
+      if (used.docs.some((d) => d.data().couponCode === code && d.data().status !== 'canceled')) couponMessage = 'You have already used this coupon';
+    }
+    if (!couponMessage) {
+      coupon = c;
+      const v = Number(c.value) || 0;
+      couponDiscount = round2(c.discountType === 'fixed' ? Math.min(v, eligible) : (eligible * v) / 100);
+    }
+  }
+  const blocksCustomerDiscount = coupon && coupon.stackWithCustomerDiscount === false;
+  const discountPercent = blocksCustomerDiscount ? 0 : Number(customer?.discountPercent) || 0;
+
+  // Totals (same maths as Pricing.totals).
+  const pricesIncludeTax = ws?.settings?.taxes?.pricesIncludeTax === true;
+  let discountTotal = round2((subtotal * discountPercent) / 100 + couponDiscount);
+  if (discountTotal > subtotal) discountTotal = subtotal;
+  const afterDiscount = subtotal - discountTotal;
+  const ratio = subtotal === 0 ? 0 : afterDiscount / subtotal;
+  let tax = 0;
+  for (const l of lines) {
+    if (!(l.taxRate > 0)) continue;
+    const lt = l.total * ratio;
+    tax += pricesIncludeTax ? lt - lt / (1 + l.taxRate / 100) : (lt * l.taxRate) / 100;
+  }
+  const taxTotal = round2(tax);
+  const total = round2(pricesIncludeTax ? afterDiscount : afterDiscount + tax);
+
+  // Deposit (workspace default or the customer's own setting).
+  const pricing = ws?.settings?.pricing || {};
+  let mode = customer?.depositMode && customer.depositMode !== 'default' ? customer.depositMode : pricing.depositMode || 'product';
+  let value = customer?.depositMode && customer.depositMode !== 'default' ? Number(customer.depositValue) || 0 : pricing.depositValue ?? 100;
+  const productPct = mode === 'product' ? Number(pricing.depositValue ?? 100) : 100;
+  let deposit = lines.reduce((a, l) => a + (l.productId ? (Number(products[l.productId].deposit) || 0) * l.qty * productPct / 100 : 0), 0);
+  if (mode === 'none') deposit = 0;
+  else if (mode === 'percentage') deposit = (total * Number(value)) / 100;
+  else if (mode === 'fixed') deposit = Number(value) || 0;
+
+  return {
+    start, end, lines, problems, customer, coupon, code: coupon ? code : '', couponMessage, fulfillment,
+    totals: {
+      subtotal, discountPercent, couponDiscount, discountTotal, taxTotal, total, deposit: round2(deposit),
+      itemCount: lines.filter((l) => l.productId).reduce((a, l) => a + l.qty, 0), pricesIncludeTax,
+    },
+  };
+}
+
+const publicQuote = (q) => ({
+  lines: q.lines.map(({ productId, name, qty, unitPrice: u, total, taxRate, kind }) => ({ productId: productId || null, kind, name, qty, unitPrice: u, total, taxRate })),
+  problems: q.problems,
+  couponCode: q.code,
+  couponMessage: q.couponMessage,
+  totals: q.totals,
+});
+
+// =====================================================================
+// Callable: onlineOrder — quote or place a storefront booking request.
+//   { slug, start, end, lines:[{productId, qty}], couponCode?, mode:'quote'|'place',
+//     customer:{name, email, phone}, fulfillment, address, note }
+// =====================================================================
+export const onlineOrder = onCall(async (req) => {
+  const input = req.data || {};
+  const wid = await resolveWorkspaceId({ slug: input.slug });
+  const ws = await loadWorkspace(wid);
+  if (ws?.settings?.store?.enabled === false) throw new HttpsError('failed-precondition', 'This store is not taking bookings right now');
+  // Signed-in store customers book under their own account.
+  const account = await findAccountCustomer(wid, req.auth);
+  const q = await priceOnlineOrder(wid, ws, input, account);
+  if (input.mode !== 'place') return publicQuote(q);
+
+  const c = input.customer || {};
+  const name = (String(c.name || '').trim() || account?.name || '').slice(0, 200);
+  const email = (String(c.email || '').trim() || account?.email || '').slice(0, 200);
+  const phone = (String(c.phone || '').trim() || account?.phone || '').slice(0, 50);
+  const authUid = isCustomerAuth(req.auth) && String(req.auth.token.email).toLowerCase() === email.toLowerCase() ? req.auth.uid : null;
+  if (!name) throw new HttpsError('invalid-argument', 'Please enter your name');
+  if (!isEmail(email)) throw new HttpsError('invalid-argument', 'Please enter a valid email address');
+  if (q.problems.length) throw new HttpsError('failed-precondition', 'Some items are no longer available for these dates', { problems: q.problems });
+  if (input.couponCode && !q.coupon) throw new HttpsError('failed-precondition', q.couponMessage || 'This coupon cannot be applied');
+
+  const fulfillment = q.fulfillment;
+  const a = input.address || {};
+  let locationId = String(ws?.settings?.fulfillment?.pickupLocationId || '');
+  if (!locationId) {
+    const locs = await db.collection(`workspaces/${wid}/locations`).get();
+    const def = locs.docs.find((d) => d.data().isDefault) || locs.docs[0];
+    locationId = def ? def.id : '';
+  }
+  const address = fulfillment === 'delivery'
+    ? Object.fromEntries(['line1', 'city', 'state', 'zip', 'country'].map((k) => [k, String(a[k] || '').trim().slice(0, 200)]))
+    : {};
+  const note = String(input.note || '').trim().slice(0, 2000);
+  const wsRef = db.doc(`workspaces/${wid}`);
+  const W = (col) => db.collection(`workspaces/${wid}/${col}`);
+  const orderRef = W('orders').doc();
+  const now = FieldValue.serverTimestamp();
+
+  const result = await db.runTransaction(async (tx) => {
+    const wsSnap = await tx.get(wsRef);
+    const counters = wsSnap.data()?.counters || {};
+    const number = (Number(counters.order) || 0) + 1;
+    const updates = { 'counters.order': number };
+
+    // Register the customer on their first booking.
+    let customerId = q.customer?.id;
+    if (!customerId) {
+      const custNumber = (Number(counters.customer) || 0) + 1;
+      updates['counters.customer'] = custNumber;
+      const custRef = W('customers').doc();
+      customerId = custRef.id;
+      tx.set(custRef, {
+        number: custNumber, name, email, phone, type: 'individual', marketing: false, discountPercent: 0,
+        depositMode: 'default', depositValue: 0,
+        addresses: fulfillment === 'delivery' ? [{ label: 'Delivery', ...address, isMain: true }] : [],
+        customFields: {}, balanceDue: 0, orderCount: 1, revenue: 0, latestOrderAt: Timestamp.fromDate(q.start),
+        source: 'online', tags: ['online'], createdAt: now, updatedAt: now, createdBy: 'online',
+        ...(authUid ? { authUid } : {}),
+      });
+      tx.set(W('activity').doc(), { entity: 'customers', entityId: customerId, action: 'created', label: `${name} (online store)`, actorName: name, actorId: 'online', createdAt: now });
+    } else {
+      tx.update(W('customers').doc(customerId), { orderCount: FieldValue.increment(1), latestOrderAt: Timestamp.fromDate(q.start), updatedAt: now });
+    }
+    tx.update(wsRef, updates);
+
+    const t = q.totals;
+    tx.set(orderRef, {
+      number, source: 'online', status: 'draft', paymentStatus: paymentStatus(t.total, 0),
+      customerId, customerName: name, customerEmail: email, customerPhone: phone,
+      billingAddress: {}, deliveryAddress: address, fulfillment, locationId,
+      startsAt: Timestamp.fromDate(q.start), stopsAt: Timestamp.fromDate(q.end),
+      lines: q.lines,
+      discountPercent: t.discountPercent, couponCode: q.code, couponDiscount: t.couponDiscount,
+      subtotal: t.subtotal, discountTotal: t.discountTotal, taxTotal: t.taxTotal, total: t.total,
+      deposit: t.deposit, paid: 0, due: t.total, itemCount: t.itemCount,
+      note, customFields: {}, tags: ['online'], createdAt: now, updatedAt: now, createdBy: 'online',
+    });
+    if (q.coupon) tx.update(W('coupons').doc(q.coupon.id), { uses: FieldValue.increment(1) });
+    if (note) tx.set(W('notes').doc(), { entity: 'orders', entityId: orderRef.id, text: `Customer note: ${note}`, authorName: name, authorId: 'online', createdAt: now });
+    tx.set(W('activity').doc(), { entity: 'orders', entityId: orderRef.id, action: 'created', label: `Order #${number} (online store)`, actorName: name, actorId: 'online', createdAt: now });
+    return { number, customerId };
+  });
+
+  return { orderId: orderRef.id, workspaceId: wid, number: result.number, ...publicQuote(q) };
+});
+
+// =====================================================================
+// Customer accounts for the online store.
+// A store customer is a Firebase Auth user (separate session from staff) linked to a
+// workspace customer record via `authUid`. Past bookings made with the same e-mail are
+// linked only once that e-mail is verified, so nobody can claim someone else's orders.
+// =====================================================================
+const isCustomerAuth = (auth) => !!auth && auth.token?.firebase?.sign_in_provider !== 'anonymous' && !!auth.token?.email;
+
+async function findAccountCustomer(wid, auth, { link = true } = {}) {
+  if (!isCustomerAuth(auth)) return null;
+  const W = db.collection(`workspaces/${wid}/customers`);
+  const byUid = await W.where('authUid', '==', auth.uid).limit(1).get();
+  if (!byUid.empty) return { id: byUid.docs[0].id, ...byUid.docs[0].data() };
+  if (!auth.token.email_verified) return null;
+  const email = String(auth.token.email);
+  for (const e of [...new Set([email, email.toLowerCase()])]) {
+    const q = await W.where('email', '==', e).limit(5).get();
+    const free = q.docs.find((d) => !d.data().authUid);
+    if (free) {
+      if (link) await free.ref.update({ authUid: auth.uid, updatedAt: FieldValue.serverTimestamp() });
+      return { id: free.id, ...free.data(), authUid: auth.uid };
+    }
+  }
+  return null;
+}
+
+const iso = (v) => toDate(v)?.toISOString() ?? null;
+const publicCustomer = (c) => c && ({
+  number: c.number ?? null, name: c.name || '', email: c.email || '', phone: c.phone || '',
+  address: (c.addresses || []).find((a) => a.isMain) || (c.addresses || [])[0] || null,
+});
+const publicOrder = (id, o) => ({
+  id, number: o.number ?? null, status: o.status, paymentStatus: o.paymentStatus || 'payment_due',
+  startsAt: iso(o.startsAt), stopsAt: iso(o.stopsAt), createdAt: iso(o.createdAt), fulfillment: o.fulfillment || 'pickup',
+  lines: (o.lines || []).map((l) => ({ name: l.name, qty: l.qty, total: Number(l.total) || 0 })),
+  subtotal: Number(o.subtotal) || 0, discountTotal: Number(o.discountTotal) || 0, couponCode: o.couponCode || '',
+  taxTotal: Number(o.taxTotal) || 0, total: Number(o.total) || 0, paid: Number(o.paid) || 0,
+  due: Math.max(0, round2((Number(o.total) || 0) - (Number(o.paid) || 0))), deposit: Number(o.deposit) || 0,
+  note: o.note || '',
+});
+
+// =====================================================================
+// Callable: storeAccount — { slug, action: 'me' | 'register' | 'orders' | 'update', ... }
+// =====================================================================
+export const storeAccount = onCall(async (req) => {
+  const input = req.data || {};
+  if (!isCustomerAuth(req.auth)) throw new HttpsError('unauthenticated', 'Please sign in to your account');
+  const wid = await resolveWorkspaceId({ slug: input.slug });
+  const ws = await loadWorkspace(wid);
+  const W = (c) => db.collection(`workspaces/${wid}/${c}`);
+  const email = String(req.auth.token.email);
+  const verified = req.auth.token.email_verified === true;
+  let customer = await findAccountCustomer(wid, req.auth);
+
+  if (input.action === 'register' && !customer) {
+    // Is there already a customer with this e-mail? Then the account must verify it first.
+    const existing = [];
+    for (const e of [...new Set([email, email.toLowerCase()])]) existing.push(...(await W('customers').where('email', '==', e).limit(1).get()).docs);
+    if (existing.length) return { customer: null, emailVerified: verified, needsVerification: true, storeName: storeName(ws) };
+    const name = String(input.name || '').trim().slice(0, 200) || email.split('@')[0];
+    const phone = String(input.phone || '').trim().slice(0, 50);
+    const ref = W('customers').doc();
+    await db.runTransaction(async (tx) => {
+      const wsSnap = await tx.get(db.doc(`workspaces/${wid}`));
+      const number = (Number(wsSnap.data()?.counters?.customer) || 0) + 1;
+      const now = FieldValue.serverTimestamp();
+      tx.update(db.doc(`workspaces/${wid}`), { 'counters.customer': number });
+      tx.set(ref, {
+        number, name, email, phone, type: 'individual', marketing: input.marketing === true, discountPercent: 0,
+        depositMode: 'default', depositValue: 0, addresses: [], customFields: {}, balanceDue: 0, orderCount: 0, revenue: 0,
+        authUid: req.auth.uid, source: 'online', tags: ['online', 'account'], createdAt: now, updatedAt: now, createdBy: 'online',
+      });
+      tx.set(W('activity').doc(), { entity: 'customers', entityId: ref.id, action: 'created', label: `${name} (store account)`, actorName: name, actorId: 'online', createdAt: now });
+    });
+    customer = { id: ref.id, ...(await ref.get()).data() };
+  }
+
+  if (input.action === 'update') {
+    if (!customer) throw new HttpsError('failed-precondition', 'Your account is not linked to this store yet');
+    const patch = { updatedAt: FieldValue.serverTimestamp() };
+    if (typeof input.name === 'string' && input.name.trim()) patch.name = input.name.trim().slice(0, 200);
+    if (typeof input.phone === 'string') patch.phone = input.phone.trim().slice(0, 50);
+    if (input.address && typeof input.address === 'object') {
+      const a = input.address;
+      patch.addresses = [{ label: 'Main', isMain: true, ...Object.fromEntries(['line1', 'city', 'state', 'zip', 'country'].map((k) => [k, String(a[k] || '').trim().slice(0, 200)])) }];
+    }
+    await W('customers').doc(customer.id).update(patch);
+    customer = { ...customer, ...patch };
+  }
+
+  const out = { customer: publicCustomer(customer), emailVerified: verified, needsVerification: !customer && !verified, storeName: storeName(ws) };
+  if (input.action === 'orders' && customer) {
+    const snap = await W('orders').where('customerId', '==', customer.id).get();
+    out.orders = snap.docs
+      .map((d) => publicOrder(d.id, d.data()))
+      .filter((o) => o.status !== 'canceled' || o.number)
+      .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+  }
+  return out;
+});
+
+// =====================================================================
+// Trigger: order status changes → sold items leave stock at pickup.
+// Runs for every app (platform, mobile, bulk actions), so stock stays right.
+// =====================================================================
+export const onOrderStatus = onDocumentUpdated('workspaces/{wid}/orders/{oid}', async (event) => {
+  const before = event.data?.before?.data(), after = event.data?.after?.data();
+  if (!before || !after || before.status === after.status) return;
+  const orderRef = event.data.after.ref;
+  // When items actually went out and came back (the calendar and availability use these).
+  if (after.status === 'started' && before.status !== 'returned') await orderRef.update({ pickedUpAt: FieldValue.serverTimestamp() });
+  else if (after.status === 'returned') await orderRef.update({ returnedAt: FieldValue.serverTimestamp() });
+  else if (['reserved', 'draft'].includes(after.status) && before.status === 'started') await orderRef.update({ pickedUpAt: FieldValue.delete() });
+  const wasOut = before.status === 'started', isOut = after.status === 'started';
+  // Leaving "started" for returned/archived keeps the sale; undoing a pickup or cancelling restocks it.
+  let sign = 0;
+  if (!wasOut && isOut && !['returned', 'archived'].includes(before.status)) sign = -1;
+  else if (wasOut && ['reserved', 'draft', 'canceled'].includes(after.status)) sign = 1;
+  if (!sign) return;
+  const lines = (after.lines || []).filter((l) => l.productId && (Number(l.qty) || 0) > 0);
+  if (!lines.length) return;
+  const W = (c) => db.collection(`workspaces/${event.params.wid}/${c}`);
+  const snaps = await db.getAll(...[...new Set(lines.map((l) => l.productId))].map((id) => W('products').doc(id)));
+  const sale = new Set(snaps.filter((s) => s.exists && s.data().type === 'sale').map((s) => s.id));
+  if (!sale.size) return;
+  const batch = db.batch();
+  for (const l of lines) {
+    if (sale.has(l.productId)) batch.update(W('products').doc(l.productId), { quantity: FieldValue.increment(sign * Number(l.qty)), updatedAt: FieldValue.serverTimestamp() });
+  }
+  batch.set(W('activity').doc(), {
+    entity: 'orders', entityId: event.params.oid, action: 'updated',
+    label: `${orderLabel(after)}: ${sign < 0 ? 'sold items removed from stock' : 'sold items returned to stock'}`,
+    actorName: 'Booqora', actorId: 'system', createdAt: FieldValue.serverTimestamp(),
+  });
+  await batch.commit();
+});
+
+// =====================================================================
 // Trigger: online booking received → email the customer and the store.
 // =====================================================================
 export const onOnlineOrder = onDocumentCreated({ document: 'workspaces/{wid}/orders/{oid}', secrets: MAIL_SECRETS }, async (event) => {
@@ -457,7 +916,13 @@ export const onOnlineOrder = onDocumentCreated({ document: 'workspaces/{wid}/ord
   const fmt = (d) => (d?.toDate ? d.toDate().toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: ws?.settings?.general?.timezone || 'Asia/Kolkata' }) : '');
   const lines = (o.lines || []).map((l) => `• ${l.qty} × ${l.name}`).join('\n');
   const cur = storeCurrency(ws);
-  const summary = `${lines}\n\nRental period: ${fmt(o.startsAt)} → ${fmt(o.stopsAt)}\nTotal: ${cur} ${(Number(o.total) || 0).toFixed(2)}`;
+  const money = (n) => `${cur} ${(Number(n) || 0).toFixed(2)}`;
+  const summary = `Order ${orderLabel(o)}\n\n${lines}\n\nRental period: ${fmt(o.startsAt)} → ${fmt(o.stopsAt)}\n` +
+    (Number(o.discountTotal) > 0 ? `Discount: -${money(o.discountTotal)}${o.couponCode ? ` (${o.couponCode})` : ''}\n` : '') +
+    (Number(o.taxTotal) > 0 ? `Tax: ${money(o.taxTotal)}\n` : '') +
+    `Total: ${money(o.total)}` +
+    (Number(o.deposit) > 0 ? `\nSecurity deposit: ${money(o.deposit)}` : '') +
+    (o.note ? `\n\nNote: ${o.note}` : '');
 
   if (isEmail(o.customerEmail) && ws?.settings?.emails?.sysOrderConfirmation !== false) {
     await sendMail(wid, ws, {

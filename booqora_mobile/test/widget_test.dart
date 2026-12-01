@@ -45,4 +45,38 @@ void main() {
     });
     expect(Pricing.available(product, now, now.add(const Duration(hours: 1)), [late, returned], const []), 3);
   });
+
+  test('items picked up early count as out from the pickup', () {
+    final now = DateTime.now();
+    final product = Doc('p1', {'quantity': 2});
+    final early = Doc('o1', {
+      'status': 'started', // picked up today, booked from tomorrow
+      'startsAt': now.add(const Duration(days: 1)),
+      'stopsAt': now.add(const Duration(days: 3)),
+      'lines': [{'productId': 'p1', 'qty': 1}],
+    });
+    expect(Pricing.available(product, now, now.add(const Duration(hours: 1)), [early], const []), 1);
+    // A reserved (not yet picked up) order still only holds its booked window.
+    final reserved = Doc('o2', {...early.data, 'status': 'reserved'});
+    expect(Pricing.available(product, now, now.add(const Duration(hours: 1)), [reserved], const []), 2);
+  });
+
+  test('sold items never come back into stock', () {
+    final now = DateTime.now();
+    final card = Doc('p2', {'quantity': 9, 'type': 'sale'}); // 10 bought, 1 already deducted at pickup
+    final sold = Doc('o1', {
+      'status': 'started',
+      'startsAt': now.subtract(const Duration(days: 2)),
+      'stopsAt': now.subtract(const Duration(days: 1)),
+      'lines': [{'productId': 'p2', 'qty': 1}],
+    });
+    final reserved = Doc('o2', {
+      'status': 'reserved',
+      'startsAt': now.subtract(const Duration(days: 5)),
+      'stopsAt': now.subtract(const Duration(days: 4)), // rental window over, the sale still holds
+      'lines': [{'productId': 'p2', 'qty': 2}],
+    });
+    // Started sale lines are already out of quantity; the reserved sale keeps holding 2.
+    expect(Pricing.available(card, now, now.add(const Duration(days: 30)), [sold, reserved], const []), 7);
+  });
 }
