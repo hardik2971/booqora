@@ -180,6 +180,7 @@ Future<void> showQuickActions(BuildContext context) {
   ];
   return showModalBottomSheet(
     context: context,
+    useRootNavigator: true,
     backgroundColor: Colors.transparent,
     barrierColor: AppColors.ink.withValues(alpha: 0.45),
     builder: (c) => Container(

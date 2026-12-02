@@ -337,6 +337,7 @@ Future<PickedFile?> pickImage([BuildContext? context]) async {
   if (context != null) {
     final s = await showModalBottomSheet<ImageSource>(
       context: context,
+      useRootNavigator: true,
       showDragHandle: true,
       builder: (c) => SafeArea(
         child: Column(mainAxisSize: MainAxisSize.min, children: [

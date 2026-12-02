@@ -567,6 +567,8 @@ class GradientButton extends StatelessWidget {
 Future<T?> showAppSheet<T>(BuildContext context, {required String title, required Widget Function(BuildContext) builder, bool scroll = true}) {
   return showModalBottomSheet<T>(
     context: context,
+    // Root navigator: the sheet covers the bottom tab bar instead of opening underneath it.
+    useRootNavigator: true,
     isScrollControlled: true,
     showDragHandle: true,
     useSafeArea: true,
@@ -583,8 +585,8 @@ Future<T?> showAppSheet<T>(BuildContext context, {required String title, require
           ),
           Flexible(
             child: scroll
-                ? SingleChildScrollView(padding: const EdgeInsets.fromLTRB(20, 0, 20, 24), child: builder(c))
-                : Padding(padding: const EdgeInsets.fromLTRB(20, 0, 20, 24), child: builder(c)),
+                ? SingleChildScrollView(padding: EdgeInsets.fromLTRB(20, 0, 20, 24 + MediaQuery.viewPaddingOf(c).bottom), child: builder(c))
+                : Padding(padding: EdgeInsets.fromLTRB(20, 0, 20, 24 + MediaQuery.viewPaddingOf(c).bottom), child: builder(c)),
           ),
         ]),
       ),

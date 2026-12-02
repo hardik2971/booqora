@@ -174,7 +174,7 @@ class _InventoryPageState extends State<InventoryPage> {
   // ------------------------------------------------------------------ add menu
   void _addMenu(BuildContext context, List<Doc> products) {
     HapticFeedback.lightImpact();
-    showAppSheet<void>(context, title: 'Create', builder: (c) {
+    showAppSheet<void>(context, title: 'Create inventory', builder: (c) {
       void go(VoidCallback f) {
         Navigator.pop(c);
         f();

@@ -128,6 +128,7 @@ class _ListLayoutState extends State<ListLayout> {
                 } else {
                   showModalBottomSheet(
                     context: context,
+                    useRootNavigator: true,
                     isScrollControlled: true,
                     showDragHandle: true,
                     builder: (_) => SizedBox(height: MediaQuery.sizeOf(context).height * 0.75, child: panel),
