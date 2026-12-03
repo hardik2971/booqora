@@ -170,7 +170,8 @@ class _ProductViewState extends State<_ProductView> {
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         if (p.s('trackingType', 'trackable') == 'trackable')
           NavRow(icon: Icons.add_box_outlined, title: 'Add stock items', onTap: () => go(() => showAddStockSheet(context, p))),
-        NavRow(icon: Icons.build_circle_outlined, title: 'Schedule downtime', color: AppColors.warning, onTap: () => go(() => showDowntimeSheet(context, product: p))),
+        if (p.s('type', 'rental') == 'rental')
+          NavRow(icon: Icons.build_circle_outlined, title: 'Schedule downtime', color: AppColors.warning, onTap: () => go(() => showDowntimeSheet(context, product: p))),
         NavRow(icon: Icons.copy_all_outlined, title: 'Duplicate product', color: AppColors.info, onTap: () => go(_duplicate)),
         NavRow(
           icon: archived ? Icons.unarchive_outlined : Icons.archive_outlined,
@@ -293,9 +294,10 @@ class _ProductViewState extends State<_ProductView> {
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 16),
                 child: ChoiceChipsBar<String>(
-                  options: [for (final t in _tabs) (t, _tabLabels[t]!)],
+                  // Sales items and services are never rented out, so they have no downtime.
+                  options: [for (final t in _tabs) if (t != 'downtime' || p.s('type', 'rental') == 'rental') (t, _tabLabels[t]!)],
                   value: _tab,
-                  counts: {'inventory': stock.length, if (activeDowntime > 0) 'downtime': activeDowntime},
+                  counts: {'inventory': p.s('trackingType', 'trackable') == 'bulk' ? qty : stock.length, if (activeDowntime > 0) 'downtime': activeDowntime},
                   onChanged: (t) => setState(() => _tab = t),
                 ),
               ),

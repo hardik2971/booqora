@@ -357,7 +357,7 @@ class _PricingFormState extends State<_PricingForm> {
             },
           ),
       ]),
-      section('Preview pricing', [
+      if (p.s('type', 'rental') == 'rental') section('Preview pricing', [
         Container(
           decoration: BoxDecoration(border: Border.all(color: AppColors.border), borderRadius: BorderRadius.circular(14)),
           clipBehavior: Clip.antiAlias,
@@ -397,8 +397,9 @@ class _PricingFormState extends State<_PricingForm> {
             subtitle: 'Customer discounts and coupons apply to this product.',
             onChanged: (v) => setState(() => _discount = v)),
       ], index: 2),
-      section('Deposit & cost', [
-        Field.money(label: 'Security deposit value', controller: _deposit, helper: 'Collected per unit and refunded on return'),
+      section(p.s('type', 'rental') == 'rental' ? 'Deposit & cost' : 'Cost', [
+        if (p.s('type', 'rental') == 'rental')
+          Field.money(label: 'Security deposit value', controller: _deposit, helper: 'Collected per unit and refunded on return'),
         Field.money(label: 'Default purchase cost', controller: _cost, helper: 'Used for stock value and new stock items'),
       ], index: 3),
       _saveBtn(_saving, _save),
@@ -544,8 +545,10 @@ class _SettingsTabState extends State<SettingsTab> {
             child: DropdownX<String>(label: 'Unit', value: _unit, items: const {'kg': 'kg', 'g': 'g', 'lb': 'lb', 'oz': 'oz'}, onChanged: (v) => setState(() => _unit = v ?? 'kg')),
           ),
         ]),
-        Field.number(label: 'Buffer before (hours)', controller: _before, helper: 'Preparation time blocked before each rental'),
-        Field.number(label: 'Buffer after (hours)', controller: _after, helper: 'Cleaning or check-in time after each return'),
+        if (p.s('type', 'rental') == 'rental') ...[
+          Field.number(label: 'Buffer before (hours)', controller: _before, helper: 'Preparation time blocked before each rental'),
+          Field.number(label: 'Buffer after (hours)', controller: _after, helper: 'Cleaning or check-in time after each return'),
+        ],
         SwitchTile(
             value: _shortage,
             title: 'Allow shortage',
@@ -605,7 +608,7 @@ class _StoreTabState extends State<StoreTab> {
   @override
   Widget build(BuildContext context) {
     final storeSlug = Session.instance.workspace?.s('slug') ?? '';
-    final url = '${Browser.origin}/s/$storeSlug/p/${p.id}';
+    final url = '${Browser.origin}/s/$storeSlug/p/${p.s('slug').isNotEmpty ? p.s('slug') : p.id}';
     final title = _title.text.isEmpty ? p.s('name') : _title.text;
     final desc = _meta.text.isEmpty ? (_excerpt.text.isEmpty ? 'Book ${p.s('name')} online.' : _excerpt.text) : _meta.text;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [

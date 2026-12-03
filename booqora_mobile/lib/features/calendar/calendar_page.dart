@@ -590,8 +590,14 @@ class _Timeline extends StatelessWidget {
     final bars = <_Bar>[];
     for (final o in orders) {
       if (!_barStatuses.contains(o.s('status')) || !orderHasProduct(o, p.id)) continue;
-      final s = o.d('startsAt'), e0 = o.d('stopsAt');
+      var s = o.d('startsAt');
+      final e0 = o.d('stopsAt');
       if (s == null || e0 == null) continue;
+      // Picked up early: the bar starts at the real pickup, not the reserved start.
+      if (o.s('status') == 'started') {
+        final picked = o.d('pickedUpAt') ?? (s.isAfter(now) ? now : null);
+        if (picked != null && picked.isBefore(s)) s = picked;
+      }
       final late = o.s('status') == 'started' && e0.isBefore(now);
       final e = late ? now : e0;
       if (Pricing.overlaps(s, e, start, end)) bars.add(_Bar(s, e, o));

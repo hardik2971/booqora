@@ -9,6 +9,7 @@ import '../../core/theme.dart';
 import '../../data/session.dart';
 import '../../widgets/anim.dart';
 import '../../widgets/common.dart';
+import '../../widgets/demo_login.dart';
 import '../../widgets/inputs.dart';
 import '../../widgets/mobile.dart';
 import '../welcome/welcome_pages.dart';
@@ -182,6 +183,19 @@ class _LoginPageState extends State<LoginPage> {
               const Text("New to Booqora?", style: TextStyle(color: AppColors.muted)),
               TextButton(onPressed: () => context.pushReplacement('/signup'), child: const Text('Create account')),
             ]).enter(6),
+            const SizedBox(height: 12),
+            DemoLoginCard(
+              email: DemoAccounts.staffEmail,
+              password: DemoAccounts.staffPassword,
+              onFill: () {
+                HapticFeedback.selectionClick();
+                setState(() {
+                  _email.text = DemoAccounts.staffEmail;
+                  _pass.text = DemoAccounts.staffPassword;
+                  _error = null;
+                });
+              },
+            ).enter(7),
           ]),
         ),
       ),

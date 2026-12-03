@@ -8,6 +8,7 @@ import '../../core/format.dart';
 import '../../core/theme.dart';
 import '../../widgets/anim.dart';
 import '../../widgets/common.dart';
+import '../../widgets/demo_login.dart';
 import '../../widgets/inputs.dart';
 import 'storefront_data.dart';
 
@@ -106,7 +107,8 @@ class StoreAccount extends ChangeNotifier {
       // `register` creates the customer record on first visit to this store (if the e-mail is new).
       _apply(await _call({'slug': slug, 'action': 'register', 'name': user?.displayName ?? ''}));
       if (customer != null) _apply(await _call({'slug': slug, 'action': 'orders'}));
-    } catch (e) {
+    } catch (e, st) {
+      debugPrint('Store account load failed: $e\n$st');
       error = friendlyError(e);
     }
     busy = false;
@@ -381,6 +383,20 @@ class _AuthCardState extends State<_AuthCard> {
                 child: Text(_register ? 'Sign in' : 'Create an account'),
               ),
             ]),
+            if (!_register && DemoAccounts.demoStores.contains(widget.data.slug)) ...[
+              const SizedBox(height: 8),
+              DemoLoginCard(
+                title: 'Demo customer',
+                email: DemoAccounts.customerEmail,
+                password: DemoAccounts.customerPassword,
+                onFill: () => setState(() {
+                  _email.text = DemoAccounts.customerEmail;
+                  _pw.text = DemoAccounts.customerPassword;
+                  _error = null;
+                  _info = null;
+                }),
+              ),
+            ],
           ]),
         ),
       ),

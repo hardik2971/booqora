@@ -8,6 +8,7 @@ import '../../core/theme.dart';
 import '../../data/session.dart';
 import '../../widgets/anim.dart';
 import '../../widgets/common.dart';
+import '../../widgets/demo_login.dart';
 import '../../widgets/inputs.dart';
 
 String authError(Object e) {
@@ -260,6 +261,16 @@ class _LoginPageState extends State<LoginPage> {
               const Text("Don't have an account?", style: TextStyle(color: AppColors.muted)),
               TextButton(onPressed: () => context.go('/signup'), child: const Text('Start free trial')),
             ]).enter(5),
+            const SizedBox(height: 16),
+            DemoLoginCard(
+              email: DemoAccounts.staffEmail,
+              password: DemoAccounts.staffPassword,
+              onFill: () => setState(() {
+                _email.text = DemoAccounts.staffEmail;
+                _pass.text = DemoAccounts.staffPassword;
+                _error = null;
+              }),
+            ).enter(6),
           ]),
         ),
       ),
