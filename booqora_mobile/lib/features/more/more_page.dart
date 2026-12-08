@@ -174,23 +174,10 @@ class _ProfileCard extends StatelessWidget {
   final VoidCallback onTap;
   const _ProfileCard({required this.onTap});
 
-  String _planLabel(Session s) {
-    final plan = s.workspace?.s('plan', 'trial') ?? 'trial';
-    if (plan != 'trial') return '${Fmt.label(plan)} plan';
-    final ends = s.workspace?.d('trialEndsAt');
-    if (ends == null) return 'Free trial';
-    final h = ends.difference(DateTime.now()).inHours;
-    if (h <= 0) return 'Trial ended';
-    final d = (h / 24).ceil();
-    return 'Trial · $d day${d == 1 ? '' : 's'} left';
-  }
-
   @override
   Widget build(BuildContext context) {
     final s = Session.instance;
     final avatar = s.profile?.s('avatarUrl') ?? '';
-    final plan = s.workspace?.s('plan', 'trial') ?? 'trial';
-    final trialEnded = plan == 'trial' && (s.workspace?.d('trialEndsAt')?.isBefore(DateTime.now()) ?? false);
     return PressScale(
       onTap: () {
         HapticFeedback.selectionClick();
@@ -251,11 +238,6 @@ class _ProfileCard extends StatelessWidget {
               const SizedBox(height: 14),
               Wrap(spacing: 8, runSpacing: 6, children: [
                 _Chip(icon: Icons.verified_user_rounded, text: Fmt.label(s.role)),
-                _Chip(
-                  icon: plan == 'trial' ? Icons.hourglass_bottom_rounded : Icons.workspace_premium_rounded,
-                  text: _planLabel(s),
-                  highlight: trialEnded,
-                ),
               ]),
             ]),
           ),
@@ -268,14 +250,13 @@ class _ProfileCard extends StatelessWidget {
 class _Chip extends StatelessWidget {
   final IconData icon;
   final String text;
-  final bool highlight;
-  const _Chip({required this.icon, required this.text, this.highlight = false});
+  const _Chip({required this.icon, required this.text});
 
   @override
   Widget build(BuildContext context) => Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
         decoration: BoxDecoration(
-          color: highlight ? AppColors.warning.withValues(alpha: 0.9) : Colors.white.withValues(alpha: 0.15),
+          color: Colors.white.withValues(alpha: 0.15),
           borderRadius: BorderRadius.circular(20),
           border: Border.all(color: Colors.white.withValues(alpha: 0.18)),
         ),

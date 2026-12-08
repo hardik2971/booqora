@@ -294,7 +294,7 @@ class SectionTitle extends StatelessWidget {
             if (subtitle != null) Text(subtitle!, style: t.bodySmall?.copyWith(color: AppColors.muted)),
           ]),
         ),
-        if (trailing != null) trailing!,
+        ?trailing,
       ]),
     );
   }
@@ -311,7 +311,7 @@ class Avatar extends StatelessWidget {
     if (url != null && url!.isNotEmpty) {
       return ClipRRect(
         borderRadius: BorderRadius.circular(size / 2),
-        child: Image.network(url!, width: size, height: size, fit: BoxFit.cover, errorBuilder: (_, __, ___) => _initials()),
+        child: Image.network(url!, width: size, height: size, fit: BoxFit.cover, errorBuilder: (_, _, _) => _initials()),
       );
     }
     return _initials();
@@ -345,7 +345,7 @@ class Thumb extends StatelessWidget {
     if (url == null || url!.isEmpty) return fallback;
     return ClipRRect(
       borderRadius: BorderRadius.circular(size * 0.22),
-      child: Image.network(url!, width: size, height: size, fit: BoxFit.cover, errorBuilder: (_, __, ___) => fallback),
+      child: Image.network(url!, width: size, height: size, fit: BoxFit.cover, errorBuilder: (_, _, _) => fallback),
     );
   }
 }

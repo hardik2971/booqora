@@ -22,7 +22,7 @@ export default function ContactPage() {
   ];
   const cards = [
     { icon: Mail, title: "Email us", body: site.email, href: `mailto:${site.email}` },
-    { icon: Rocket, title: "Try it yourself", body: `Start a ${site.trialDays}-day free trial`, href: site.signupUrl },
+    { icon: Rocket, title: "Try it yourself", body: "Create your workspace", href: site.signupUrl },
     { icon: LogIn, title: "Already a customer?", body: "Log in to your workspace", href: site.loginUrl },
     { icon: LifeBuoy, title: "In-app help", body: "Ask Bora inside Booqora", href: site.loginUrl },
   ];

@@ -239,8 +239,8 @@ class _SignupPageState extends State<SignupPage> {
   @override
   Widget build(BuildContext context) {
     return AuthScaffold(
-      title: 'Start your free trial',
-      subtitle: '14 days free. No credit card required.',
+      title: 'Create your workspace',
+      subtitle: 'Set up your rental business in minutes.',
       icon: Icons.rocket_launch_rounded,
       form: AutofillGroup(
         child: Form(

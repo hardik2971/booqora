@@ -154,7 +154,7 @@ class _ProductNewPageState extends State<ProductNewPage> {
           ),
         ),
         _section('General', null, [
-          Field(label: 'Product name', controller: _name, required: true, hint: 'e.g. Canon EOS R6 camera', onChanged: (_) => setState(() {})),
+          Field(label: 'Product name', controller: _name, required: true, hint: 'e.g. Mirrorless camera kit', onChanged: (_) => setState(() {})),
         ]),
         _section('Product type', 'Determines how the product is priced and whether it returns to stock.', [
           RadioCards<String>(

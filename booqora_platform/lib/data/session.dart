@@ -215,8 +215,6 @@ class Session extends ChangeNotifier {
       'slug': slug,
       'industry': industry,
       'ownerId': u.uid,
-      'plan': 'trial',
-      'trialEndsAt': Timestamp.fromDate(DateTime.now().add(const Duration(days: 14))),
       'counters': {'order': 0, 'customer': 0, 'invoice': 0, 'quote': 0, 'contract': 0, 'packing': 0},
       'onboarding': <String, bool>{},
       'createdAt': now,

@@ -1,5 +1,6 @@
 # Never commit service-account credentials
 secret/
+codecanyon-submission-guard/
 *.json.key
 *firebase-adminsdk*.json
 *-firebase.json

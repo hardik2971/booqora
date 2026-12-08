@@ -97,6 +97,20 @@ class Payments {
 
   static Future<Map<String, dynamic>> verify(Map<String, dynamic> data) => _call('verifyPayment', data);
 
+  /// The store's own provider accounts (owner/admin only). Returns masked details per provider:
+  /// `{razorpay: {connected, mode, hint, env}, stripe: {...}, paypal: {...}}`.
+  /// action: 'status' | 'save' (keys are tested with the provider first) | 'remove'.
+  static Future<Map<String, Map<String, dynamic>>> account({
+    required String workspaceId,
+    String action = 'status',
+    String? provider,
+    Map<String, String>? keys,
+  }) async {
+    final m = await _call('paymentAccount', {'workspaceId': workspaceId, 'action': action, 'provider': ?provider, 'keys': ?keys});
+    final a = Map<String, dynamic>.from(m['accounts'] as Map? ?? {});
+    return {for (final e in a.entries) e.key: Map<String, dynamic>.from(e.value as Map)};
+  }
+
   /// Razorpay → native checkout sheet, verified here.
   /// Stripe/PayPal → secure in-app browser; the order updates live once paid.
   static Future<PayResult> pay({

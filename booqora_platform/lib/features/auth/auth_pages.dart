@@ -259,7 +259,7 @@ class _LoginPageState extends State<LoginPage> {
             const SizedBox(height: 24),
             Row(mainAxisAlignment: MainAxisAlignment.center, children: [
               const Text("Don't have an account?", style: TextStyle(color: AppColors.muted)),
-              TextButton(onPressed: () => context.go('/signup'), child: const Text('Start free trial')),
+              TextButton(onPressed: () => context.go('/signup'), child: const Text('Create a workspace')),
             ]).enter(5),
             const SizedBox(height: 16),
             DemoLoginCard(
@@ -318,7 +318,7 @@ class _SignupPageState extends State<SignupPage> {
         child: Form(
           key: _form,
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            _heading(context, 'Start your 14-day free trial', 'No credit card required. Set up in minutes.'),
+            _heading(context, 'Create your workspace', 'Set up your rental business in minutes.'),
             _errorBox(_error),
             Field(label: 'Full name', controller: _name, required: true, prefix: const Icon(Icons.person_outline, size: 20), autofillHints: const [AutofillHints.name]).enter(2),
             const SizedBox(height: 16),

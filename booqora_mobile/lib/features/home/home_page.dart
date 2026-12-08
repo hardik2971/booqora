@@ -128,9 +128,6 @@ class _Header extends StatelessWidget {
     final s = Session.instance;
     final ws = s.workspace;
     final t = Theme.of(context).textTheme;
-    final trial = ws?.s('plan') == 'trial';
-    final ends = ws?.d('trialEndsAt');
-    final daysLeft = ends == null ? null : (ends.difference(DateTime.now()).inHours / 24).ceil().clamp(0, 999);
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 14, 16, 6),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -163,7 +160,7 @@ class _Header extends StatelessWidget {
             ),
           ).pop(1),
         ]),
-        if (trial || (ws?.s('name') ?? '').isNotEmpty) ...[
+        if ((ws?.s('name') ?? '').isNotEmpty) ...[
           const SizedBox(height: 12),
           Row(children: [
             if ((ws?.s('name') ?? '').isNotEmpty)
@@ -181,31 +178,6 @@ class _Header extends StatelessWidget {
                   ]),
                 ),
               ),
-            if (trial) ...[
-              const SizedBox(width: 8),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                decoration: BoxDecoration(
-                  gradient: (daysLeft ?? 1) <= 3
-                      ? const LinearGradient(colors: [Color(0xFFF59E0B), Color(0xFFD97706)])
-                      : AppColors.brandGradient,
-                  borderRadius: BorderRadius.circular(20),
-                  boxShadow: [BoxShadow(color: AppColors.primary.withValues(alpha: 0.25), blurRadius: 10, offset: const Offset(0, 4))],
-                ),
-                child: Row(mainAxisSize: MainAxisSize.min, children: [
-                  const Icon(Icons.bolt_rounded, size: 14, color: Colors.white),
-                  const SizedBox(width: 4),
-                  Text(
-                    daysLeft == null
-                        ? 'Free trial'
-                        : daysLeft == 0
-                            ? 'Trial ended'
-                            : 'Trial · $daysLeft day${daysLeft == 1 ? '' : 's'} left',
-                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Colors.white),
-                  ),
-                ]),
-              ),
-            ],
           ]).enter(2),
         ],
       ]),

@@ -165,7 +165,7 @@ class _SecuritySettingsState extends SettingsState<SecuritySettings> {
           ],
         ),
         const InfoBanner(
-          'These preferences are saved to your workspace. Enforcement of SSO and IP allow-lists requires the enterprise plan — contact the Booqora team to activate it.',
+          'These preferences are saved to your workspace only. Booqora does not enforce SSO or IP allow-lists by itself: enforcing them needs your own identity provider and network setup.',
           tone: Tone.info,
           icon: Icons.shield_outlined,
         ),

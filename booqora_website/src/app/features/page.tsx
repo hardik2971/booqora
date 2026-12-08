@@ -53,7 +53,7 @@ export default function FeaturesPage() {
           </Reveal>
           <Reveal delay={0.22} className="mt-9 flex justify-center">
             <PrimaryButton href={site.signupUrl} size="lg">
-              Start free trial
+              Create your workspace
             </PrimaryButton>
           </Reveal>
         </div>
@@ -95,7 +95,7 @@ export default function FeaturesPage() {
       ))}
 
       <div className="bg-mist pt-4">
-        <CtaBand title="All of this, from" accent="₹1,499 a month" lead={`Every plan includes the online store, mobile app, documents and payments. Try it free for ${site.trialDays} days.`} />
+        <CtaBand title="All of this," accent="in one workspace" lead="The online store, mobile app, documents and payments are all included. Each business connects its own payment account." />
       </div>
     </>
   );

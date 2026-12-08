@@ -15,9 +15,9 @@ class C {
   /// users/{uid}: {name, email, workspaceId, avatarUrl, locale, createdAt}
   static const users = 'users';
 
-  /// workspaces/{wid}: {name, slug, ownerId, plan:'trial'|'starter'|'pro'|'business',
-  ///   trialEndsAt: Timestamp, counters:{order,customer,quote,contract,invoice,packing},
-  ///   onboarding: Map<String,bool>, settings: {<section>: Map}}
+  /// workspaces/{wid}: {name, slug, ownerId,
+  ///   counters:{order,customer,quote,contract,invoice,packing},
+  ///   `onboarding: Map<String,bool>, settings: {<section>: Map}}`
   ///   settings sections: general, pricing, taxes, rentalPeriod, payments, emails,
   ///   documents, translations, security, store (online-store preferences),
   ///   crossSell, fulfillment, checkout, seo
@@ -36,14 +36,14 @@ class C {
   static const members = 'members';
 
   /// products: {name, sku, type:'rental'|'sale'|'service', trackingType:'trackable'|'bulk',
-  ///   description, excerpt, imageUrls:List<String>, status:'active'|'archived',
+  ///   `description, excerpt, imageUrls:List<String>, status:'active'|'archived',`
   ///   pricingMethod:'flat'|'fixed'|'structure'|'none', price:num, pricePer:'hour'|'day'|'week'|'month',
   ///   pricingStructureId, chargeEnabled:bool, taxable:bool, taxProfileId, discountEligible:bool,
   ///   deposit:num, purchaseCost:num, weight:num, weightUnit, allowShortage:bool,
   ///   bufferBefore:num, bufferAfter:num (hours), quantity:int (stock count, kept in sync),
-  ///   collectionIds:List<String>, crossSellIds:List<String>,
-  ///   variationsEnabled:bool, properties:List<String>,
-  ///   variations: List<{id,name,values:Map<String,String>,price,weight,sku}>,
+  ///   `collectionIds:List<String>, crossSellIds:List<String>,`
+  ///   `variationsEnabled:bool, properties:List<String>,`
+  ///   `variations: List<{id,name,values:Map<String,String>,price,weight,sku}>,`
   ///   showInStore:bool, slug, seoTitle, seoDescription, tags}
   static const products = 'products';
 
@@ -114,7 +114,7 @@ class C {
   static const locations = 'locations';
 
   /// customFields: {scope:'customer'|'order'|'product', name, type:'text'|'number'|'date'|'select'|'checkbox',
-  ///   options:List<String>, showOnDocuments:bool, inCheckout:bool, position:int}
+  ///   `options:List<String>, showOnDocuments:bool, inCheckout:bool, position:int}`
   static const customFields = 'customFields';
 
   /// emailTemplates: {name, kind:'system'|'manual', context:'orders'|'invoices'|'quotes'|'contracts'|'customers',

@@ -12,8 +12,6 @@ export const site = {
   loginUrl: `${PLATFORM_URL}/login`,
   signupUrl: `${PLATFORM_URL}/signup`,
   privacyUrl: `${PLATFORM_URL}/privacy`,
-  trialDays: 14,
-  currency: "INR",
 } as const;
 
 export function absoluteUrl(path = "/") {

@@ -34,7 +34,7 @@ export default function HomePage() {
           </Reveal>
           <Reveal delay={0.24} className="mt-10 flex flex-col items-center justify-center gap-3 sm:flex-row">
             <PrimaryButton href={site.signupUrl} size="lg">
-              Start free trial
+              Create your workspace
             </PrimaryButton>
             <GhostButton href="/features" size="lg" dark>
               Explore features
@@ -42,7 +42,7 @@ export default function HomePage() {
           </Reveal>
           <Reveal delay={0.3}>
             <ul className="mt-7 flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-sm text-white/60">
-              {[`${site.trialDays}-day free trial`, "No credit card required", "Web, Android & iOS"].map((t) => (
+              {["Your own online store", "Payments to your own account", "Web & Android"].map((t) => (
                 <li key={t} className="flex items-center gap-1.5">
                   <Check className="size-4 text-mint" aria-hidden /> {t}
                 </li>
@@ -318,7 +318,7 @@ function MobileBand() {
             Your rental business, <span className="text-gradient-light">in your pocket</span>
           </h2>
           <p className="mt-5 text-lg leading-8 text-white/70">
-            The Booqora app for Android and iOS puts the counter in your hand. Create orders, check availability, scan barcodes, take payments and share invoices — wherever you are.
+            The Booqora app for Android puts the counter in your hand. Create orders, check availability, scan barcodes, take payments and share invoices — wherever you are.
           </p>
           <ul className="mt-8 grid gap-4 sm:grid-cols-2">
             {[

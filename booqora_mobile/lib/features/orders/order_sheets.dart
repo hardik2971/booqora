@@ -701,7 +701,7 @@ class _OnlinePaymentState extends State<_OnlinePayment> {
   }
 
   String get _message => 'Hi ${widget.customerName.isEmpty ? 'there' : widget.customerName},\n\n'
-      'Please use the secure link below to pay ${Fmt.money(_amt)} for order ${widget.orderLabel}:\n\n$_link\n\n'
+      'Please use the secure link below to pay ${Fmt.money(_amt)} for ${widget.orderLabel}:\n\n$_link\n\n'
       'Kind regards,\n$companyName';
 
   Future<void> _emailLink() async {
@@ -715,7 +715,7 @@ class _OnlinePaymentState extends State<_OnlinePayment> {
       await Payments.sendEmail(
         workspaceId: Db.wid,
         to: to,
-        subject: 'Payment request for order ${widget.orderLabel} — $companyName',
+        subject: 'Payment request for ${widget.orderLabel} — $companyName',
         body: _message,
         context: 'payments',
         entityId: widget.orderId,
@@ -745,7 +745,7 @@ class _OnlinePaymentState extends State<_OnlinePayment> {
       );
     }
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Field.money(label: 'Amount', controller: _amount, helper: 'Due on order ${widget.orderLabel}: ${Fmt.money(widget.due)}'),
+      Field.money(label: 'Amount', controller: _amount, helper: 'Due on ${widget.orderLabel}: ${Fmt.money(widget.due)}'),
       const SizedBox(height: 16),
       if (c.available.isEmpty)
         const InfoBanner('No payment provider is available for this store. Configure one in Settings → Payments.', tone: Tone.warning)
@@ -826,7 +826,7 @@ class _OnlinePaymentState extends State<_OnlinePayment> {
         Row(children: [
           Expanded(
             child: OutlinedButton.icon(
-              onPressed: () => Browser.shareText(_message, subject: 'Payment for order ${widget.orderLabel}'),
+              onPressed: () => Browser.shareText(_message, subject: 'Payment for ${widget.orderLabel}'),
               icon: const Icon(Icons.ios_share_rounded, size: 16),
               label: const Text('Share'),
             ),

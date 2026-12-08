@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Send } from "lucide-react";
 import { site } from "@/lib/site";
 
-const topics = ["A demo of Booqora", "Pricing and plans", "Moving from another system", "Technical support", "Something else"];
+const topics = ["A demo of Booqora", "Setting up my business", "Moving from another system", "Technical support", "Something else"];
 
 /** No backend: composes the message in the visitor's own email app. */
 export function ContactForm() {
@@ -27,7 +27,7 @@ export function ContactForm() {
         </label>
         <label className="text-sm font-semibold text-ink">
           Email
-          <input name="email" type="email" required autoComplete="email" className={field} placeholder="you@business.com" />
+          <input name="email" type="email" required autoComplete="email" className={field} placeholder="you@example.com" />
         </label>
         <label className="text-sm font-semibold text-ink">
           Phone <span className="font-normal text-mute">(optional)</span>

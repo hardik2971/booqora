@@ -503,7 +503,7 @@ class SaveBar extends StatelessWidget {
         boxShadow: [BoxShadow(color: Color(0x101C0938), blurRadius: 16, offset: Offset(0, -4))],
       ),
       child: Row(children: [
-        if (leading != null) leading!,
+        ?leading,
         const Spacer(),
         if (onCancel != null) ...[
           OutlinedButton(onPressed: saving ? null : onCancel, child: const Text('Cancel')),

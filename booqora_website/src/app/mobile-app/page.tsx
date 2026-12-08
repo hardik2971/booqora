@@ -7,10 +7,10 @@ import { site } from "@/lib/site";
 import { cn } from "@/lib/utils";
 
 const description =
-  "The Booqora rental management app for Android and iOS. Create orders, check availability, scan barcodes, collect Razorpay payments and share invoices from your phone — synced in real time with the web platform.";
+  "The Booqora rental management app for Android. Create orders, check availability, scan barcodes, collect Razorpay payments and share invoices from your phone — synced in real time with the web platform.";
 
 export const metadata: Metadata = {
-  title: "Rental Management App for Android & iOS",
+  title: "Rental Management App for Android",
   description,
   alternates: { canonical: "/mobile-app" },
   openGraph: { title: "Booqora Mobile App — Rental Management on Your Phone", description, url: "/mobile-app" },
@@ -26,9 +26,9 @@ const screens = [
 ];
 
 const faqs = [
-  { q: "Is the mobile app included in my plan?", a: "Yes. The Booqora app is included in every plan at no extra cost." },
+  { q: "Is the mobile app included?", a: "Yes. The Booqora app is included at no extra cost and uses the same workspace as the web platform." },
   { q: "Does the app use the same data as the web platform?", a: "Yes. The app and the web platform share the same account and workspace, and changes sync in real time." },
-  { q: "Which phones are supported?", a: "Booqora is built for Android and iOS. Android 6.0 and newer is supported." },
+  { q: "Which phones are supported?", a: "Booqora is built for Android. Android 7.0 (API 24) and newer is supported." },
   { q: "Can I scan barcodes without a scanner?", a: "Yes. The app uses your phone camera to scan barcodes, and you can type a code if a label is damaged." },
 ];
 
@@ -47,7 +47,7 @@ export default function MobileAppPage() {
               <Breadcrumbs items={crumbs} />
             </Reveal>
             <Reveal delay={0.05} className="mt-8">
-              <Eyebrow dark>Android & iOS</Eyebrow>
+              <Eyebrow dark>Android app</Eyebrow>
             </Reveal>
             <Reveal delay={0.1}>
               <h1 className="mt-6 text-[2.5rem] leading-[1.04] font-extrabold tracking-[-0.03em] sm:text-6xl">
@@ -61,14 +61,14 @@ export default function MobileAppPage() {
             </Reveal>
             <Reveal delay={0.22} className="mt-9 flex flex-col gap-3 sm:flex-row">
               <PrimaryButton href={site.signupUrl} size="lg">
-                Create your free account
+                Create your account
               </PrimaryButton>
               <GhostButton href={site.loginUrl} size="lg" dark>
                 Log in on the web
               </GhostButton>
             </Reveal>
             <Reveal delay={0.28}>
-              <p className="mt-5 text-sm text-white/55">Coming soon to Google Play and the App Store.</p>
+              <p className="mt-5 text-sm text-white/55">Available for Android on Google Play.</p>
             </Reveal>
           </div>
           <div className="relative mx-auto flex h-[36rem] w-full max-w-lg items-center justify-center">

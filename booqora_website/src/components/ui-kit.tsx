@@ -64,9 +64,9 @@ export function GhostButton({ href, children, className, size = "md", external, 
   );
 }
 
-export const TrialCta = ({ className, size = "lg" }: { className?: string; size?: "md" | "lg" }) => (
+export const SignupCta = ({ className, size = "lg" }: { className?: string; size?: "md" | "lg" }) => (
   <PrimaryButton href={site.signupUrl} size={size} className={className}>
-    Start free trial
+    Create your workspace
   </PrimaryButton>
 );
 

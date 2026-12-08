@@ -25,7 +25,7 @@ export function HeroVisual() {
         <Chip icon={<IndianRupee />} tone="green" label="Payment received" sub="₹3,186 · Razorpay UPI" />
       </Float>
       <Float className="absolute top-[52%] -left-2 hidden md:block lg:-left-20" delay={1.1} distance={11} duration={7.5}>
-        <Chip icon={<PackageCheck />} tone="violet" label="Canon EOS R100 Kit" sub="3 available · 16–19 Nov" />
+        <Chip icon={<PackageCheck />} tone="violet" label="Mirrorless Camera Kit" sub="3 available · 16–19 Nov" />
       </Float>
       <Float className="absolute -top-6 right-[18%] hidden md:block" delay={0.9} distance={8} duration={6.5}>
         <Chip icon={<CalendarCheck2 />} tone="blue" label="2 pickups today" sub="Next at 16:01" />

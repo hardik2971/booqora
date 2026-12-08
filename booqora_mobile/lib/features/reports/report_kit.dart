@@ -55,6 +55,9 @@ class _MultiStreamState extends State<MultiStream> {
     super.didUpdateWidget(old);
     if (!identical(old.streams, widget.streams)) {
       _cancel();
+      // Drop data that belongs to the previous set of streams.
+      _data.removeWhere((k, _) => !widget.streams.containsKey(k));
+      _error = null;
       _listen();
     }
   }
@@ -88,7 +91,7 @@ class _MultiStreamState extends State<MultiStream> {
   @override
   Widget build(BuildContext context) {
     if (_error != null) return ErrorView(_error!);
-    if (_data.length < widget.streams.length) return widget.loading ?? const LoadingView();
+    if (!widget.streams.keys.every(_data.containsKey)) return widget.loading ?? const LoadingView();
     return widget.builder(context, _data);
   }
 }

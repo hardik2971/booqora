@@ -83,34 +83,32 @@ const appCatalog = <AppDef>[
     category: 'Payment',
     short: 'Accept UPI, cards and netbanking in India.',
     long: 'Accept online payments for bookings with Razorpay — UPI, cards, netbanking and wallets. '
-        'Secret keys must be configured server-side; only the public key ID is stored here.',
+        'Connect your own Razorpay account in Settings → Payment providers: payments go straight into your account.',
     pricing: 'Processing fees',
     icon: Icons.bolt,
     color: Color(0xFF0C2451),
-    configFields: [('keyId', 'Key ID')],
   ),
   AppDef(
     id: 'stripe',
     name: 'Stripe',
     category: 'Payment',
     short: 'Accept card payments and deposits worldwide.',
-    long: 'Take card payments and security deposits with Stripe. Only the publishable key is stored in Booqora; '
-        'secret keys must be configured server-side.',
+    long: 'Take card payments and security deposits with Stripe. '
+        'Connect your own Stripe account in Settings → Payment providers: payments go straight into your account.',
     pricing: 'Processing fees',
     icon: Icons.credit_card,
     color: Color(0xFF635BFF),
-    configFields: [('publishableKey', 'Publishable key')],
   ),
   AppDef(
     id: 'paypal',
     name: 'PayPal',
     category: 'Payment',
     short: 'Let customers pay with their PayPal account.',
-    long: 'Offer PayPal at checkout for customers who prefer to pay with their PayPal balance or linked cards.',
+    long: 'Offer PayPal at checkout for customers who prefer to pay with their PayPal balance or linked cards. '
+        'Connect your own PayPal account in Settings → Payment providers: payments go straight into your account.',
     pricing: 'Processing fees',
     icon: Icons.account_balance_wallet_outlined,
     color: Color(0xFF003087),
-    configFields: [('clientId', 'Client ID')],
   ),
   AppDef(
     id: 'zapier',

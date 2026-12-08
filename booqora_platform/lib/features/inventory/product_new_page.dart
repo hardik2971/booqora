@@ -122,7 +122,7 @@ class _ProductNewPageState extends State<ProductNewPage> {
               description: 'The name and image customers see on documents and in your online store.',
               index: 0,
               children: [
-                Field(label: 'Product name', controller: _name, required: true, hint: 'e.g. Canon EOS R6 camera', autofocus: true),
+                Field(label: 'Product name', controller: _name, required: true, hint: 'e.g. Mirrorless camera kit', autofocus: true),
                 Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   const FieldLabel('Image'),
                   ImageBox(

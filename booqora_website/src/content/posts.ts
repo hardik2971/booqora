@@ -55,7 +55,7 @@ export const posts: Post[] = [
       { t: "h2", c: "7. Measure, then grow" },
       { t: "p", c: "Once rentals are flowing, look at the numbers every month: revenue, utilisation per product, shortages (unmet demand) and outstanding balances. Shortages tell you what to buy next; low-utilisation items can be sold or bundled. Grow inventory where the data says demand exists." },
       { t: "h2", c: "Start with the right foundation" },
-      { t: "p", c: "Booqora gives new rental businesses everything above in one place: inventory with live availability, orders, an online store, payments with Razorpay, Stripe and PayPal, professional documents and reports — on the web and on your phone. You can try it free for 14 days without a credit card." },
+      { t: "p", c: "Booqora gives new rental businesses everything above in one place: inventory with live availability, orders, an online store, payments with Razorpay, Stripe and PayPal, professional documents and reports — on the web and on your phone. Each business connects its own Razorpay, Stripe or PayPal account, so payments go straight to the business." },
     ],
   },
   {

@@ -806,7 +806,7 @@ class _OrderEditorPageState extends State<OrderEditorPage> {
     await showOnlinePaymentSheet(
       context,
       orderId: saved.$1,
-      orderLabel: _number > 0 ? '#$_number' : 'order',
+      orderLabel: _number > 0 ? 'order #$_number' : 'this order',
       due: OrderX.dueOf(_totals['total']!, _paid),
       customerName: _customerName,
       customerEmail: _customerEmail,
@@ -1029,7 +1029,7 @@ class _OrderEditorPageState extends State<OrderEditorPage> {
         if (didPop) return;
         final leave = await confirmDialog(context,
             title: 'Discard changes?', message: 'You have unsaved changes on this order.', confirmLabel: 'Discard', danger: true);
-        if (leave && mounted) {
+        if (leave && mounted && context.mounted) {
           setState(() => _dirty = false);
           Navigator.of(context).pop();
         }

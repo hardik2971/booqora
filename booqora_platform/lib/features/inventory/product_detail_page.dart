@@ -122,7 +122,7 @@ class _ProductView extends StatelessWidget {
         final badges = [p.s('trackingType', 'trackable') == 'bulk' ? p.i('quantity') : data['stock']!.length, null, null, null, null, downtimes.where((d) => {'scheduled', 'started'}.contains(d.s('status'))).length, null, null];
         return PillTabs(
           tabs: [for (final i in shown) _tabLabels[i]],
-          index: shown.indexOf(idx) < 0 ? 0 : shown.indexOf(idx),
+          index: !shown.contains(idx) ? 0 : shown.indexOf(idx),
           badges: [for (final i in shown) badges[i]],
           onChanged: (i) => context.go('/inventory/products/${p.id}?tab=${_tabs[shown[i]]}'),
         );

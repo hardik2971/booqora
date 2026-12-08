@@ -22,14 +22,14 @@ const walk = (dir) => {
 };
 walk(OUT);
 
-const priority = (r) => (r === "/" ? 1 : /^\/(pricing|features)$/.test(r) ? 0.9 : /^\/(features|industries|mobile-app)/.test(r) ? 0.8 : /^\/blog/.test(r) ? 0.6 : 0.5);
+const priority = (r) => (r === "/" ? 1 : /^\/features$/.test(r) ? 0.9 : /^\/(features|industries|mobile-app)/.test(r) ? 0.8 : /^\/blog/.test(r) ? 0.6 : 0.5);
 const urls = [...new Set(pages)]
   .sort((a, b) => priority(b) - priority(a) || a.localeCompare(b))
   .map((r) => `  <url><loc>${SITE}${r === "/" ? "" : r}</loc><lastmod>${today}</lastmod><priority>${priority(r)}</priority></url>`);
 
 // The client router requests segment prefetch files with dotted names
-// (e.g. /pricing/__next.pricing.__PAGE__.txt) but the export writes them nested
-// (/pricing/__next.pricing/__PAGE__.txt). Mirror each nested file to its dotted name.
+// (e.g. /about/__next.about.__PAGE__.txt) but the export writes them nested
+// (/about/__next.about/__PAGE__.txt). Mirror each nested file to its dotted name.
 let mirrored = 0;
 const mirror = (dir) => {
   for (const name of readdirSync(dir)) {

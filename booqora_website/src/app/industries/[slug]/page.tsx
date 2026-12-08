@@ -71,7 +71,7 @@ async function IndustryContent({ params }: { params: PageProps<"/industries/[slu
               </Reveal>
               <Reveal delay={0.22} className="mt-9 flex flex-col gap-3 sm:flex-row">
                 <PrimaryButton href={site.signupUrl} size="lg">
-                  Start free trial
+                  Create your workspace
                 </PrimaryButton>
                 <GhostButton href="/features" size="lg" dark>
                   See all features

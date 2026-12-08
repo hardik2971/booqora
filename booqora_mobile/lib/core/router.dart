@@ -90,10 +90,10 @@ GoRouter buildRouter(Session session) => GoRouter(
           builder: (context, state, shell) => shell,
           navigatorContainerBuilder: (context, shell, children) => AppShell(shell: shell, children: children),
           branches: [
-            StatefulShellBranch(routes: [GoRoute(path: '/home', builder: (_, __) => const HomePage())]),
-            StatefulShellBranch(routes: [GoRoute(path: '/orders', builder: (_, __) => const OrdersPage())]),
+            StatefulShellBranch(routes: [GoRoute(path: '/home', builder: (_, _) => const HomePage())]),
+            StatefulShellBranch(routes: [GoRoute(path: '/orders', builder: (_, _) => const OrdersPage())]),
             StatefulShellBranch(routes: [GoRoute(path: '/inventory', builder: (_, s) => InventoryPage(tab: s.uri.queryParameters['tab'] ?? 'products'))]),
-            StatefulShellBranch(routes: [GoRoute(path: '/more', builder: (_, __) => const MorePage())]),
+            StatefulShellBranch(routes: [GoRoute(path: '/more', builder: (_, _) => const MorePage())]),
           ],
         ),
         // Pushed full-screen routes (above the tab bar).

@@ -65,7 +65,7 @@ class _AppShellState extends State<AppShell> {
   Widget build(BuildContext context) {
     final w = MediaQuery.sizeOf(context).width;
     final mobile = w < 900;
-    final session = context.watch<Session>();
+    context.watch<Session>(); // rebuild when the workspace changes
     final collapsed = !mobile && (_collapsed || w < 1100);
 
     final sidebar = _Sidebar(
@@ -89,7 +89,6 @@ class _AppShellState extends State<AppShell> {
           key: _scaffold,
           drawer: mobile ? Drawer(width: 280, child: sidebar) : null,
           body: Column(children: [
-            _TrialBanner(session: session),
             Expanded(
               child: Row(children: [
                 if (!mobile) sidebar,
@@ -104,42 +103,6 @@ class _AppShellState extends State<AppShell> {
           ]),
         ),
       ),
-    );
-  }
-}
-
-class _TrialBanner extends StatelessWidget {
-  final Session session;
-  const _TrialBanner({required this.session});
-
-  @override
-  Widget build(BuildContext context) {
-    final ws = session.workspace;
-    if (ws == null || ws.s('plan') != 'trial') return const SizedBox.shrink();
-    final ends = ws.d('trialEndsAt');
-    final days = ends == null ? 14 : ends.difference(DateTime.now()).inDays.clamp(0, 999);
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
-      decoration: const BoxDecoration(gradient: AppColors.brandGradient),
-      child: Wrap(alignment: WrapAlignment.center, crossAxisAlignment: WrapCrossAlignment.center, spacing: 12, runSpacing: 4, children: [
-        const Icon(Icons.auto_awesome, color: Colors.white, size: 16),
-        Text('Your free trial ends in $days days. Upgrade now and save 20% with a yearly plan.',
-            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w500, fontSize: 13)),
-        SizedBox(
-          height: 28,
-          child: FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: Colors.white,
-              foregroundColor: AppColors.primaryDeep,
-              padding: const EdgeInsets.symmetric(horizontal: 14),
-              textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-            ),
-            onPressed: () => context.go('/settings/billing'),
-            child: const Text('Choose a plan'),
-          ),
-        ),
-      ]),
     );
   }
 }
@@ -235,7 +198,7 @@ class _SetupProgress extends StatelessWidget {
         TweenAnimationBuilder<double>(
           tween: Tween(begin: 0, end: done / total),
           duration: const Duration(milliseconds: 900),
-          builder: (_, v, __) => CircularProgressIndicator(value: v, strokeWidth: 3, backgroundColor: AppColors.primarySoft),
+          builder: (_, v, _) => CircularProgressIndicator(value: v, strokeWidth: 3, backgroundColor: AppColors.primarySoft),
         ),
         const Icon(Icons.rocket_launch_outlined, size: 14, color: AppColors.primary),
       ]),

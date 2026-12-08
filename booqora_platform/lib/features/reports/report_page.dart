@@ -54,7 +54,15 @@ class _ReportPageState extends State<ReportPage> {
   Set<String> _entities = {};
   String _q = '';
   int _tab = 0;
-  late final Map<String, Stream<List<Doc>>> _streams = _streamsFor(widget.type);
+  late Map<String, Stream<List<Doc>>> _streams = _streamsFor(widget.type);
+
+  @override
+  void didUpdateWidget(covariant ReportPage old) {
+    super.didUpdateWidget(old);
+    // The router reuses this state when only the report type changes (for example
+    // browser back/forward), so rebuild the streams for the new type.
+    if (old.type != widget.type) _streams = _streamsFor(widget.type);
+  }
 
   Map<String, Stream<List<Doc>>> _streamsFor(String type) {
     switch (type) {

@@ -39,6 +39,22 @@ class _MultiStreamState extends State<MultiStream> {
   @override
   void initState() {
     super.initState();
+    _listen();
+  }
+
+  @override
+  void didUpdateWidget(covariant MultiStream old) {
+    super.didUpdateWidget(old);
+    if (!identical(old.streams, widget.streams)) {
+      _cancel();
+      // Drop data that belongs to the previous set of streams.
+      _data.removeWhere((k, _) => !widget.streams.containsKey(k));
+      _error = null;
+      _listen();
+    }
+  }
+
+  void _listen() {
     for (final e in widget.streams.entries) {
       _subs.add(
         e.value.listen(
@@ -53,18 +69,23 @@ class _MultiStreamState extends State<MultiStream> {
     }
   }
 
-  @override
-  void dispose() {
+  void _cancel() {
     for (final s in _subs) {
       s.cancel();
     }
+    _subs.clear();
+  }
+
+  @override
+  void dispose() {
+    _cancel();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     if (_error != null) return ErrorView(_error!);
-    if (_data.length < widget.streams.length) return widget.loading ?? const Padding(padding: EdgeInsets.all(28), child: LoadingView());
+    if (!widget.streams.keys.every(_data.containsKey)) return widget.loading ?? const Padding(padding: EdgeInsets.all(28), child: LoadingView());
     return widget.builder(context, _data);
   }
 }

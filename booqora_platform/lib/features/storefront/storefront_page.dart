@@ -509,7 +509,7 @@ class _Home extends StatelessWidget {
               if (items.isEmpty)
                 EmptyState(
                   icon: data.products.isEmpty ? Icons.storefront_outlined : Icons.search_off,
-                  title: data.products.isEmpty ? 'Products coming soon' : 'No products found',
+                  title: data.products.isEmpty ? 'No products yet' : 'No products found',
                   message: data.products.isEmpty ? 'This store hasn\'t published any products yet.' : 'Try a different search or collection.',
                 )
               else

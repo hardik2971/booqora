@@ -236,7 +236,7 @@ class ChoiceChipsBar<T> extends StatelessWidget {
         scrollDirection: Axis.horizontal,
         physics: const BouncingScrollPhysics(),
         itemCount: options.length,
-        separatorBuilder: (_, __) => const SizedBox(width: 8),
+        separatorBuilder: (_, _) => const SizedBox(width: 8),
         itemBuilder: (_, i) {
           final o = options[i];
           final sel = o.$1 == value;
@@ -287,7 +287,7 @@ class MetricScroller extends StatelessWidget {
         scrollDirection: Axis.horizontal,
         physics: const BouncingScrollPhysics(),
         itemCount: items.length,
-        separatorBuilder: (_, __) => const SizedBox(width: 12),
+        separatorBuilder: (_, _) => const SizedBox(width: 12),
         itemBuilder: (_, i) => SizedBox(width: 168, child: items[i].enterX(i, 0.12)),
       ),
     );
@@ -388,7 +388,7 @@ class SList extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 16),
       sliver: SliverList.separated(
         itemCount: count,
-        separatorBuilder: (_, __) => const SizedBox(height: 10),
+        separatorBuilder: (_, _) => const SizedBox(height: 10),
         itemBuilder: (c, i) => builder(c, i).enter(i, 0.08),
       ),
     );
@@ -407,7 +407,7 @@ class SectionLabel extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(4, 14, 4, 8),
       child: Row(children: [
         Expanded(child: Text(text.toUpperCase(), style: const TextStyle(fontSize: 12, letterSpacing: 0.8, fontWeight: FontWeight.w700, color: AppColors.muted))),
-        if (trailing != null) trailing!,
+        ?trailing,
       ]),
     );
   }

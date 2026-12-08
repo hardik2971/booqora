@@ -47,7 +47,7 @@ export default function IntegrationsPage() {
             </Reveal>
             <Reveal delay={0.22} className="mt-9">
               <PrimaryButton href={site.signupUrl} size="lg">
-                Start free trial
+                Create your workspace
               </PrimaryButton>
             </Reveal>
           </div>

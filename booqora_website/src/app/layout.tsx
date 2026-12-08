@@ -3,7 +3,6 @@ import { Inter, Plus_Jakarta_Sans } from "next/font/google";
 import "./globals.css";
 import { SiteHeader } from "@/components/site-header";
 import { JsonLd, SiteFooter } from "@/components/sections";
-import { plans } from "@/content/catalog";
 import { absoluteUrl, site } from "@/lib/site";
 
 const jakarta = Plus_Jakarta_Sans({ variable: "--font-jakarta", subsets: ["latin"], weight: ["500", "600", "700", "800"], display: "swap" });
@@ -75,16 +74,9 @@ const orgLd = [
     "@type": "SoftwareApplication",
     name: site.name,
     applicationCategory: "BusinessApplication",
-    operatingSystem: "Web, Android, iOS",
+    operatingSystem: "Web, Android",
     description: site.description,
     url: site.url,
-    offers: plans.map((p) => ({
-      "@type": "Offer",
-      name: `${p.name} plan`,
-      price: p.monthly,
-      priceCurrency: site.currency,
-      url: absoluteUrl("/pricing"),
-    })),
   },
 ];
 

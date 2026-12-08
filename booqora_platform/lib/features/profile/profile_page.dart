@@ -344,7 +344,7 @@ class _ProfilePageState extends State<ProfilePage> {
             children: [
               InfoBanner(
                 s.isOwner
-                    ? 'You own this workspace. To delete your account or the workspace, contact Booqora support so your data and billing can be closed safely.'
+                    ? 'You own this workspace. To delete your account or the workspace, contact your Booqora administrator so your data can be removed safely.'
                     : 'To delete your account, ask a workspace owner to remove you from the team, then contact Booqora support.',
                 tone: Tone.danger,
                 icon: Icons.warning_amber_rounded,

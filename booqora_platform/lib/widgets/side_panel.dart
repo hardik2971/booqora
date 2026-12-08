@@ -26,7 +26,7 @@ class PanelCard extends StatelessWidget {
           Row(children: [
             if (icon != null) ...[Icon(icon, size: 18, color: AppColors.primary), const SizedBox(width: 8)],
             Expanded(child: Text(title, style: Theme.of(context).textTheme.titleSmall)),
-            if (trailing != null) trailing!,
+            ?trailing,
           ]),
           const SizedBox(height: 12),
           child,

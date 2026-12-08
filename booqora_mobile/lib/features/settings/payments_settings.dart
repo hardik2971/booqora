@@ -11,6 +11,14 @@ import '../../widgets/inputs.dart';
 import '../../widgets/mobile.dart';
 import 'settings_kit.dart';
 
+class _KeyField {
+  final String key;
+  final String label;
+  final String hint;
+  final bool secret;
+  const _KeyField(this.key, this.label, this.hint, {this.secret = false});
+}
+
 class _Provider {
   final String key;
   final String name;
@@ -18,16 +26,27 @@ class _Provider {
   final IconData icon;
   final Color color;
   final String fees;
-  const _Provider(this.key, this.name, this.description, this.icon, this.color, this.fees);
+  final String where;
+  final List<_KeyField> fields;
+  const _Provider(this.key, this.name, this.description, this.icon, this.color, this.fees, this.where, this.fields);
 }
 
 const _providers = [
   _Provider('razorpay', 'Razorpay', 'Accept UPI, cards, netbanking and wallets across India.', Icons.bolt, Color(0xFF0C2451),
-      'Razorpay processing fees apply'),
+      'Razorpay processing fees apply', 'Razorpay Dashboard → Account & Settings → API keys', [
+    _KeyField('keyId', 'Key ID', 'rzp_live_…'),
+    _KeyField('keySecret', 'Key Secret', '••••••••', secret: true),
+  ]),
   _Provider('stripe', 'Stripe', 'Accept cards, Apple Pay and Google Pay in your online store and on payment links.', Icons.credit_card,
-      Color(0xFF635BFF), 'Stripe processing fees apply'),
+      Color(0xFF635BFF), 'Stripe processing fees apply', 'Stripe Dashboard → Developers → API keys', [
+    _KeyField('secretKey', 'Secret key (or restricted key)', 'sk_live_… or rk_live_…', secret: true),
+  ]),
   _Provider('paypal', 'PayPal', 'Let customers pay with their PayPal balance, Pay Later or cards via PayPal checkout.',
-      Icons.account_balance_wallet_outlined, Color(0xFF003087), 'PayPal processing fees apply'),
+      Icons.account_balance_wallet_outlined, Color(0xFF003087), 'PayPal processing fees apply',
+      'PayPal Developer Dashboard → Apps & Credentials', [
+    _KeyField('clientId', 'Client ID', 'AY3x…'),
+    _KeyField('clientSecret', 'Secret', 'EL9x…', secret: true),
+  ]),
 ];
 
 class PaymentsSettings extends StatefulWidget {
@@ -47,12 +66,94 @@ class _PaymentsSettingsState extends SettingsState<PaymentsSettings> {
     await Session.instance.markOnboarding('payments');
   }
 
-  /// Live provider status from the server (keys live in Secret Manager).
+  /// Live provider status from the server (uses this store's own saved keys).
   late Future<PayConfig> _cfg = Payments.config(workspaceId: Db.wid);
+
+  /// This store's connected accounts, masked (owner/admin only).
+  late Future<Map<String, Map<String, dynamic>>>? _accounts =
+      Session.instance.isAdmin ? Payments.account(workspaceId: Db.wid) : null;
 
   void _refresh() {
     HapticFeedback.selectionClick();
-    setState(() => _cfg = Payments.config(workspaceId: Db.wid));
+    setState(() {
+      _cfg = Payments.config(workspaceId: Db.wid);
+      if (Session.instance.isAdmin) _accounts = Payments.account(workspaceId: Db.wid);
+    });
+  }
+
+  Future<void> _connect(_Provider p, Map<String, dynamic>? current) async {
+    final ctrls = {for (final f in p.fields) f.key: TextEditingController()};
+    var env = (current?['env'] ?? 'sandbox').toString();
+    final ok = await sheetForm(
+      context: context,
+      title: current?['connected'] == true ? 'Update ${p.name} keys' : 'Connect your ${p.name} account',
+      saveLabel: 'Test and save',
+      saveIcon: Icons.verified_rounded,
+      body: (c, setS) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+        InfoBanner(
+          'Use the keys of YOUR OWN ${p.name} account. Customer payments go directly to that account. '
+          'Find them in ${p.where}. Test keys take test payments only.',
+          tone: Tone.brand,
+          icon: Icons.info_outline,
+        ),
+        const SizedBox(height: 12),
+        for (final f in p.fields) ...[
+          Field(label: f.label, controller: ctrls[f.key], hint: f.hint, required: true, obscure: f.secret),
+          const SizedBox(height: 12),
+        ],
+        if (p.key == 'paypal') ...[
+          const FieldLabel('Environment'),
+          RadioCards<String>(
+            value: env,
+            options: const [
+              ('sandbox', 'Sandbox', 'Test payments with PayPal sandbox accounts.'),
+              ('live', 'Live', 'Real payments into your PayPal business account.'),
+            ],
+            onChanged: (x) {
+              HapticFeedback.selectionClick();
+              setS(() => env = x);
+            },
+          ),
+        ],
+        const Text('The keys are checked with the provider, then stored on the server only. They are never shown again or stored on this device.',
+            style: TextStyle(color: AppColors.muted, fontSize: 12, height: 1.4)),
+      ]),
+      onSave: () async {
+        await Payments.account(
+          workspaceId: Db.wid,
+          action: 'save',
+          provider: p.key,
+          keys: {for (final e in ctrls.entries) e.key: e.value.text.trim(), if (p.key == 'paypal') 'env': env},
+        );
+        await Session.instance.markOnboarding('payments');
+      },
+    );
+    for (final c in ctrls.values) {
+      c.dispose();
+    }
+    if (ok && mounted) {
+      HapticFeedback.mediumImpact();
+      toast(context, '${p.name} account connected');
+      _refresh();
+    }
+  }
+
+  Future<void> _disconnect(_Provider p) async {
+    final ok = await confirmDialog(context,
+        title: 'Disconnect ${p.name}?',
+        message: 'Customers will no longer be able to pay with ${p.name}. The saved keys are deleted from the server.',
+        confirmLabel: 'Disconnect',
+        danger: true);
+    if (!ok) return;
+    try {
+      await Payments.account(workspaceId: Db.wid, action: 'remove', provider: p.key);
+      if (mounted) {
+        toast(context, '${p.name} disconnected');
+        _refresh();
+      }
+    } catch (e) {
+      if (mounted) toast(context, friendlyError(e), error: true);
+    }
   }
 
   Map<String, dynamic> _p(String key) => v[key] is Map ? Map<String, dynamic>.from(v[key] as Map) : <String, dynamic>{};
@@ -74,13 +175,14 @@ class _PaymentsSettingsState extends SettingsState<PaymentsSettings> {
     }
   }
 
-  Widget _providerCard(_Provider p, PayConfig? cfg, Object? error) {
+  Widget _providerCard(_Provider p, PayConfig? cfg, Object? error, Map<String, dynamic>? acct) {
+    final admin = Session.instance.isAdmin;
     final s = cfg?.providers[p.key];
     final enabled = _p(p.key)['enabled'] != false;
     final (String pill, String label) = cfg == null
         ? (error != null ? ('failed', 'Status unavailable') : ('scheduled', 'Checking…'))
         : !(s?.configured ?? false)
-            ? ('inactive', 'Not configured')
+            ? ('inactive', 'Not connected')
             : !enabled
                 ? ('inactive', 'Turned off')
                 : (s!.available ? ('active', s.mode == 'test' ? 'Connected · Test mode' : 'Connected · Live') : ('needs_attention', 'Needs attention'));
@@ -126,9 +228,10 @@ class _PaymentsSettingsState extends SettingsState<PaymentsSettings> {
               SoftBox(
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  if (acct?['hint'] != null) _kv('Account', acct!['hint'].toString()),
                   _kv('Mode', s.mode == 'test' ? 'Test (no real money)' : 'Live'),
                   _kv('Currency', s.currency.isEmpty ? '—' : s.currency),
-                  _kv('Keys', 'Stored securely on server'),
+                  _kv('Payments go to', 'Your own ${p.name} account'),
                 ]),
               ),
             ],
@@ -140,10 +243,26 @@ class _PaymentsSettingsState extends SettingsState<PaymentsSettings> {
                 Expanded(child: Text(s!.reason!, style: const TextStyle(color: AppColors.warning, fontSize: 12.5))),
               ]),
             ],
-            if (!configured && cfg != null) ...[
+            if (!configured && cfg != null && !admin) ...[
               const SizedBox(height: 10),
-              const Text('Ask the Booqora team to add this provider’s keys on the server to start accepting payments.',
+              const Text('Ask the workspace owner or an admin to connect this account.',
                   style: TextStyle(color: AppColors.muted, fontSize: 12.5, height: 1.4)),
+            ],
+            if (admin) ...[
+              const SizedBox(height: 12),
+              Wrap(spacing: 8, runSpacing: 8, children: [
+                configured
+                    ? OutlinedButton.icon(
+                        onPressed: () => _connect(p, acct), icon: const Icon(Icons.key_outlined, size: 18), label: const Text('Update keys'))
+                    : FilledButton.icon(
+                        onPressed: () => _connect(p, acct), icon: const Icon(Icons.link, size: 18), label: const Text('Connect account')),
+                if (configured)
+                  TextButton(
+                    onPressed: () => _disconnect(p),
+                    style: TextButton.styleFrom(foregroundColor: AppColors.danger),
+                    child: const Text('Disconnect'),
+                  ),
+              ]),
             ],
             if (error != null) ...[
               const SizedBox(height: 10),
@@ -152,7 +271,7 @@ class _PaymentsSettingsState extends SettingsState<PaymentsSettings> {
             const Divider(height: 22),
             Row(children: [
               const Expanded(child: Text('Offer to customers', style: TextStyle(fontWeight: FontWeight.w600))),
-              Switch(value: enabled, onChanged: configured ? (x) => _setEnabled(p, x) : null),
+              Switch(value: enabled, onChanged: configured && admin ? (x) => _setEnabled(p, x) : null),
             ]),
           ]),
         ),
@@ -218,25 +337,29 @@ class _PaymentsSettingsState extends SettingsState<PaymentsSettings> {
   Widget build(BuildContext context) {
     return view(
       title: 'Payments',
-      subtitle: 'Online payment providers and the manual payment methods you accept.',
+      subtitle: 'Connect your own online payment accounts and set up the manual payment methods you accept.',
       actions: [IconButton(tooltip: 'Refresh status', onPressed: _refresh, icon: const Icon(Icons.refresh_rounded))],
       children: [
         const InfoBanner(
-          'Online payments run through secure Booqora servers. Secret keys stay on the server and never touch this device.',
+          'Connect your own Razorpay, Stripe or PayPal account. Online payments from your customers go directly into '
+          'your own provider account, not to the platform. Secret keys are stored on the server only and never on this device.',
           tone: Tone.brand,
           icon: Icons.verified_user_outlined,
         ),
         const SizedBox(height: 4),
-        FutureBuilder<PayConfig>(
-          future: _cfg,
-          builder: (context, snap) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            const SectionLabel('Online providers'),
-            for (var i = 0; i < _providers.length; i++)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: _providerCard(_providers[i], snap.data, snap.error).enter(i + 1),
-              ),
-          ]),
+        FutureBuilder<Map<String, Map<String, dynamic>>>(
+          future: _accounts,
+          builder: (context, acc) => FutureBuilder<PayConfig>(
+            future: _cfg,
+            builder: (context, snap) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              const SectionLabel('Online providers'),
+              for (var i = 0; i < _providers.length; i++)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: _providerCard(_providers[i], snap.data, snap.error ?? acc.error, acc.data?[_providers[i].key]).enter(i + 1),
+                ),
+            ]),
+          ),
         ),
         SGroup(
           title: 'Manual payments',

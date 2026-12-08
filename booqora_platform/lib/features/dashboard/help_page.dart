@@ -27,7 +27,7 @@ const _categories = <String, IconData>{
   'Online store': Icons.storefront_outlined,
   'Payments': Icons.credit_card_outlined,
   'Reports': Icons.query_stats_rounded,
-  'Account & billing': Icons.manage_accounts_outlined,
+  'Account': Icons.manage_accounts_outlined,
 };
 
 const _articles = <_Article>[
@@ -248,7 +248,7 @@ const _articles = <_Article>[
     routeLabel: 'Open reports',
   ),
   _Article(
-    'Account & billing',
+    'Account',
     'Managing your profile and password',
     'Keep your account details up to date.',
     [
@@ -260,7 +260,7 @@ const _articles = <_Article>[
     routeLabel: 'Open profile',
   ),
   _Article(
-    'Account & billing',
+    'Account',
     'Company details and branding',
     'Set the information that appears on documents.',
     [

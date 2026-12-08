@@ -1,5 +1,11 @@
 // Booqora Cloud Functions — payments (Razorpay, Stripe, PayPal) and email (SMTP).
-// All provider secrets are read from Google Secret Manager; nothing secret ships to the browser.
+//
+// Payments: every workspace (rental business) connects its OWN Razorpay, Stripe and PayPal
+// accounts in Settings → Payment providers. The keys are saved by the `paymentAccount`
+// function into paymentAccounts/{workspaceId}, a server-only collection (Firestore rules deny
+// all browser access). Customer payments are created with that workspace's own keys, so the
+// money goes straight to the business's own provider account, never to the platform operator.
+// SMTP credentials (platform e-mail) are read from Google Secret Manager.
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import { onDocumentCreated, onDocumentUpdated } from 'firebase-functions/v2/firestore';
 import { setGlobalOptions, logger } from 'firebase-functions/v2';
@@ -8,24 +14,18 @@ import { initializeApp } from 'firebase-admin/app';
 import { getFirestore, FieldValue, Timestamp } from 'firebase-admin/firestore';
 import crypto from 'node:crypto';
 // Heavy SDKs are loaded on first use (faster cold starts and deploy discovery).
-const loadStripe = async () => new (await import('stripe')).default(STRIPE_SECRET_KEY.value());
+const loadStripe = async (secretKey) => new (await import('stripe')).default(secretKey);
 const loadMailer = async () => (await import('nodemailer')).default;
 
 initializeApp();
 const db = getFirestore();
 setGlobalOptions({ region: 'asia-south1', maxInstances: 10, memory: '256MiB' });
 
-// ---------- Secrets ----------
-const RAZORPAY_KEY_ID = defineSecret('RAZORPAY_KEY_ID');
-const RAZORPAY_KEY_SECRET = defineSecret('RAZORPAY_KEY_SECRET');
-const STRIPE_SECRET_KEY = defineSecret('STRIPE_SECRET_KEY');
-const PAYPAL_CLIENT_ID = defineSecret('PAYPAL_CLIENT_ID');
-const PAYPAL_CLIENT_SECRET = defineSecret('PAYPAL_CLIENT_SECRET');
+// ---------- Secrets (platform e-mail only) ----------
 const MAIL_USERNAME = defineSecret('MAIL_USERNAME');
 const MAIL_PASSWORD = defineSecret('MAIL_PASSWORD');
 const MAIL_FROM_ADDRESS = defineSecret('MAIL_FROM_ADDRESS');
 
-const PAY_SECRETS = [RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET, STRIPE_SECRET_KEY, PAYPAL_CLIENT_ID, PAYPAL_CLIENT_SECRET];
 const MAIL_SECRETS = [MAIL_USERNAME, MAIL_PASSWORD, MAIL_FROM_ADDRESS];
 
 const env = (k, d = '') => (process.env[k] ?? d).toString().trim();
@@ -39,6 +39,8 @@ const PROVIDER_NAMES = { razorpay: 'Razorpay', stripe: 'Stripe', paypal: 'PayPal
 // ---------- Helpers ----------
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 const minor = (n) => Math.round(round2(n) * 100);
+/** Amount in the provider's smallest unit (JPY, HUF and TWD have no decimals). */
+const minorFor = (n, cur) => (ZERO_DECIMAL.has(cur) ? Math.round(round2(n)) : minor(n));
 
 function paymentStatus(total, paid) {
   if (total <= 0 && paid <= 0) return 'paid';
@@ -80,47 +82,54 @@ function orderLabel(o) {
   return o.number ? `#${o.number}` : 'Web order';
 }
 
-/** Which providers can take payments for this workspace right now. */
-function providerStatus(ws) {
+// ---------- Per-workspace payment accounts ----------
+// paymentAccounts/{wid} = { razorpay: {keyId, keySecret}, stripe: {secretKey},
+//                           paypal: {clientId, clientSecret, env: 'sandbox'|'live'} }
+// Server-only: written by `paymentAccount`, read by the payment functions, never sent to a browser.
+const PAYPAL_CURRENCIES = new Set(['AUD', 'BRL', 'CAD', 'CNY', 'CZK', 'DKK', 'EUR', 'HKD', 'HUF', 'ILS', 'JPY', 'MYR', 'MXN',
+  'TWD', 'NZD', 'NOK', 'PHP', 'PLN', 'GBP', 'SGD', 'SEK', 'CHF', 'THB', 'USD']);
+const ZERO_DECIMAL = new Set(['HUF', 'JPY', 'TWD']);
+
+async function loadPaymentKeys(wid) {
+  const s = await db.doc(`paymentAccounts/${wid}`).get();
+  return s.exists ? s.data() : {};
+}
+
+const keysOf = (keys, provider) => {
+  const k = keys?.[provider] || {};
+  if (provider === 'razorpay') return k.keyId && k.keySecret ? k : null;
+  if (provider === 'stripe') return k.secretKey ? k : null;
+  return k.clientId && k.clientSecret ? k : null;
+};
+
+const modeOf = (provider, k) => {
+  if (!k) return 'test';
+  if (provider === 'razorpay') return k.keyId.startsWith('rzp_live') ? 'live' : 'test';
+  if (provider === 'stripe') return /^(sk|rk)_live/.test(k.secretKey) ? 'live' : 'test';
+  return k.env === 'live' ? 'live' : 'test';
+};
+
+/** Which providers can take payments for this workspace right now (uses the workspace's own keys). */
+function providerStatus(ws, keys) {
   const cur = storeCurrency(ws);
   const pay = ws?.settings?.payments || {};
-  const enabled = (p) => pay?.[p]?.enabled !== false;
   const out = {};
-
-  const rzId = RAZORPAY_KEY_ID.value(), rzSecret = RAZORPAY_KEY_SECRET.value();
-  const rzCur = env('RAZORPAY_CURRENCY', 'INR').toUpperCase();
-  out.razorpay = {
-    configured: !!(rzId && rzSecret),
-    enabled: enabled('razorpay'),
-    mode: rzId.startsWith('rzp_live') ? 'live' : 'test',
-    currency: rzCur,
-    keyId: rzId || null, // publishable id, required by Razorpay Checkout in the browser
-    reason: cur !== rzCur ? `Razorpay is set up for ${rzCur}; this store uses ${cur}.` : null,
-  };
-
-  const sk = STRIPE_SECRET_KEY.value();
-  out.stripe = {
-    configured: !!sk,
-    enabled: enabled('stripe'),
-    mode: sk.startsWith('sk_live') ? 'live' : 'test',
-    currency: cur, // Stripe Checkout charges in the store currency
-    reason: null,
-  };
-
-  const ppId = PAYPAL_CLIENT_ID.value(), ppSecret = PAYPAL_CLIENT_SECRET.value();
-  const ppCur = env('PAYPAL_CURRENCY', 'USD').toUpperCase();
-  out.paypal = {
-    configured: !!(ppId && ppSecret),
-    enabled: enabled('paypal'),
-    mode: env('PAYPAL_ENV', 'sandbox') === 'live' ? 'live' : 'test',
-    currency: ppCur,
-    reason: cur !== ppCur ? `PayPal is set up for ${ppCur}; this store uses ${cur}.` : null,
-  };
-
+  for (const provider of Object.keys(PROVIDER_NAMES)) {
+    const k = keysOf(keys, provider);
+    out[provider] = {
+      configured: !!k,
+      enabled: pay?.[provider]?.enabled !== false,
+      mode: modeOf(provider, k),
+      currency: cur, // every provider charges in the store currency
+      reason: provider === 'paypal' && !PAYPAL_CURRENCIES.has(cur) ? `PayPal does not support ${cur}.` : null,
+    };
+  }
+  // Publishable id, required by Razorpay Checkout in the browser (the secret never leaves the server).
+  out.razorpay.keyId = keysOf(keys, 'razorpay')?.keyId || null;
   for (const k of Object.keys(out)) {
     const p = out[k];
     p.available = p.configured && p.enabled && !p.reason;
-    if (!p.configured) p.reason = `${PROVIDER_NAMES[k]} keys are not configured on the server.`;
+    if (!p.configured) p.reason = `${PROVIDER_NAMES[k]} is not connected. Add this store's own ${PROVIDER_NAMES[k]} keys in Settings → Payment providers.`;
     else if (!p.enabled && !p.reason) p.reason = `${PROVIDER_NAMES[k]} is turned off in Settings → Payment providers.`;
   }
   return out;
@@ -150,36 +159,36 @@ function checkReturnUrl(url) {
   return url.split('?')[0];
 }
 
-// ---------- Provider APIs ----------
-async function razorpayCreateOrder(amount, currency, receipt, notes) {
-  const auth = Buffer.from(`${RAZORPAY_KEY_ID.value()}:${RAZORPAY_KEY_SECRET.value()}`).toString('base64');
+// ---------- Provider APIs (always called with the workspace's own keys) ----------
+const basic = (a, b) => `Basic ${Buffer.from(`${a}:${b}`).toString('base64')}`;
+
+async function razorpayCreateOrder(rz, amount, currency, receipt, notes) {
   const res = await fetch('https://api.razorpay.com/v1/orders', {
     method: 'POST',
-    headers: { Authorization: `Basic ${auth}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ amount: minor(amount), currency, receipt: receipt.slice(0, 40), notes }),
+    headers: { Authorization: basic(rz.keyId, rz.keySecret), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ amount: minorFor(amount, currency), currency, receipt: receipt.slice(0, 40), notes }),
   });
   const j = await res.json();
   if (!res.ok) throw new HttpsError('failed-precondition', `Razorpay: ${j?.error?.description || res.status}`);
   return j;
 }
 
-const paypalBase = () => (env('PAYPAL_ENV', 'sandbox') === 'live' ? 'https://api-m.paypal.com' : 'https://api-m.sandbox.paypal.com');
+const paypalBase = (pp) => (pp.env === 'live' ? 'https://api-m.paypal.com' : 'https://api-m.sandbox.paypal.com');
 
-async function paypalToken() {
-  const auth = Buffer.from(`${PAYPAL_CLIENT_ID.value()}:${PAYPAL_CLIENT_SECRET.value()}`).toString('base64');
-  const res = await fetch(`${paypalBase()}/v1/oauth2/token`, {
+async function paypalToken(pp) {
+  const res = await fetch(`${paypalBase(pp)}/v1/oauth2/token`, {
     method: 'POST',
-    headers: { Authorization: `Basic ${auth}`, 'Content-Type': 'application/x-www-form-urlencoded' },
+    headers: { Authorization: basic(pp.clientId, pp.clientSecret), 'Content-Type': 'application/x-www-form-urlencoded' },
     body: 'grant_type=client_credentials',
   });
-  const j = await res.json();
+  const j = await res.json().catch(() => ({}));
   if (!res.ok) throw new HttpsError('failed-precondition', `PayPal auth failed: ${j?.error_description || res.status}`);
   return j.access_token;
 }
 
-async function paypalApi(method, path, body) {
-  const token = await paypalToken();
-  const res = await fetch(`${paypalBase()}${path}`, {
+async function paypalApi(pp, method, path, body) {
+  const token = await paypalToken(pp);
+  const res = await fetch(`${paypalBase(pp)}${path}`, {
     method,
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Prefer: 'return=representation' },
     body: body ? JSON.stringify(body) : undefined,
@@ -187,6 +196,25 @@ async function paypalApi(method, path, body) {
   const j = await res.json().catch(() => ({}));
   return { ok: res.ok, status: res.status, body: j };
 }
+
+/** Checks new keys against the provider before they are saved. Throws a readable error. */
+async function testProviderKeys(provider, k) {
+  if (provider === 'razorpay') {
+    const res = await fetch('https://api.razorpay.com/v1/orders?count=1', { headers: { Authorization: basic(k.keyId, k.keySecret) } });
+    if (res.status === 401) throw new HttpsError('invalid-argument', 'Razorpay rejected these keys. Check the Key ID and Key Secret.');
+    if (!res.ok) throw new HttpsError('failed-precondition', `Razorpay could not be reached (${res.status}). Try again.`);
+  } else if (provider === 'stripe') {
+    const res = await fetch('https://api.stripe.com/v1/balance', { headers: { Authorization: `Bearer ${k.secretKey}` } });
+    if (res.status === 401) throw new HttpsError('invalid-argument', 'Stripe rejected this secret key.');
+    if (!res.ok && res.status !== 403) throw new HttpsError('failed-precondition', `Stripe could not be reached (${res.status}). Try again.`);
+  } else {
+    await paypalToken(k).catch(() => {
+      throw new HttpsError('invalid-argument', `PayPal rejected these ${k.env === 'live' ? 'live' : 'sandbox'} credentials. Check the Client ID, Secret and environment.`);
+    });
+  }
+}
+
+const hint = (s) => (s ? `…${String(s).slice(-4)}` : null);
 
 // ---------- Email ----------
 async function mailer() {
@@ -291,10 +319,10 @@ async function recordPayment(wid, sessionRef, txnId) {
 // =====================================================================
 // Callable: paymentConfig — which providers a store can use (public).
 // =====================================================================
-export const paymentConfig = onCall({ secrets: PAY_SECRETS }, async (req) => {
+export const paymentConfig = onCall(async (req) => {
   const wid = await resolveWorkspaceId(req.data || {});
   const ws = await loadWorkspace(wid);
-  const providers = providerStatus(ws);
+  const providers = providerStatus(ws, await loadPaymentKeys(wid));
   const checkout = ws?.settings?.checkout || {};
   return {
     workspaceId: wid,
@@ -305,17 +333,77 @@ export const paymentConfig = onCall({ secrets: PAY_SECRETS }, async (req) => {
 });
 
 // =====================================================================
+// Callable: paymentAccount — a store owner/admin connects the store's OWN provider accounts.
+//   { workspaceId, action: 'status' | 'save' | 'remove', provider, keys }
+//   Keys are tested with the provider, then stored in paymentAccounts/{wid} (server only).
+//   Only masked hints are ever returned.
+// =====================================================================
+const KEY_FIELDS = {
+  razorpay: { keyId: /^rzp_(test|live)_[A-Za-z0-9]+$/, keySecret: /^\S{8,}$/ },
+  stripe: { secretKey: /^(sk|rk)_(test|live)_[A-Za-z0-9]+$/ },
+  paypal: { clientId: /^\S{10,}$/, clientSecret: /^\S{10,}$/ },
+};
+const FIELD_LABELS = { keyId: 'Key ID', keySecret: 'Key Secret', secretKey: 'secret key', clientId: 'Client ID', clientSecret: 'Secret' };
+
+export const paymentAccount = onCall(async (req) => {
+  if (!req.auth || req.auth.token.firebase?.sign_in_provider === 'anonymous') throw new HttpsError('unauthenticated', 'Sign in required');
+  const { workspaceId, action = 'status', provider, keys = {} } = req.data || {};
+  await loadWorkspace(workspaceId);
+  const member = (await db.doc(`workspaces/${workspaceId}/members/${req.auth.uid}`).get()).data();
+  if (!member || !['owner', 'admin'].includes(member.role)) throw new HttpsError('permission-denied', 'Only the owner or an admin can manage payment providers');
+  const ref = db.doc(`paymentAccounts/${workspaceId}`);
+
+  if (action === 'save' || action === 'remove') {
+    if (!PROVIDER_NAMES[provider]) throw new HttpsError('invalid-argument', 'Unknown provider');
+    if (action === 'remove') {
+      await ref.set({ [provider]: FieldValue.delete() }, { merge: true });
+    } else {
+      const clean = {};
+      for (const [f, re] of Object.entries(KEY_FIELDS[provider])) {
+        const v = String(keys?.[f] || '').trim();
+        if (!re.test(v)) throw new HttpsError('invalid-argument', `Enter a valid ${PROVIDER_NAMES[provider]} ${FIELD_LABELS[f]}`);
+        clean[f] = v;
+      }
+      if (provider === 'paypal') clean.env = keys?.env === 'live' ? 'live' : 'sandbox';
+      await testProviderKeys(provider, clean);
+      await ref.set({ [provider]: { ...clean, updatedAt: FieldValue.serverTimestamp(), updatedBy: req.auth.uid } }, { merge: true });
+    }
+    await db.collection(`workspaces/${workspaceId}/activity`).add({
+      entity: 'settings', entityId: 'payments', action: 'updated',
+      label: `${PROVIDER_NAMES[provider]} account ${action === 'remove' ? 'disconnected' : 'connected'}`,
+      actorName: member.name || 'Admin', actorId: req.auth.uid, createdAt: FieldValue.serverTimestamp(),
+    });
+  }
+
+  const saved = await loadPaymentKeys(workspaceId);
+  const accounts = {};
+  for (const p of Object.keys(PROVIDER_NAMES)) {
+    const k = keysOf(saved, p);
+    accounts[p] = {
+      connected: !!k,
+      mode: modeOf(p, k),
+      // Masked: the Razorpay Key ID is publishable; secrets are never returned.
+      hint: !k ? null : p === 'razorpay' ? k.keyId : p === 'stripe' ? `${k.secretKey.slice(0, 8)}${hint(k.secretKey)}` : hint(k.clientId),
+      env: p === 'paypal' && k ? k.env || 'sandbox' : null,
+    };
+  }
+  return { accounts };
+});
+
+// =====================================================================
 // Callable: createPayment — starts a payment for an order.
 //   purpose: 'checkout' (storefront rules) | 'balance' (amount due) | 'custom' (staff only)
 // =====================================================================
-export const createPayment = onCall({ secrets: PAY_SECRETS }, async (req) => {
+export const createPayment = onCall(async (req) => {
   if (!req.auth) throw new HttpsError('unauthenticated', 'Sign in required');
   const { workspaceId, orderId, provider, purpose = 'balance', amount: requested, returnUrl } = req.data || {};
   if (!PROVIDER_NAMES[provider]) throw new HttpsError('invalid-argument', 'Unknown provider');
   if (!orderId) throw new HttpsError('invalid-argument', 'orderId is required');
   const ws = await loadWorkspace(workspaceId);
-  const status = providerStatus(ws)[provider];
+  const keys = await loadPaymentKeys(workspaceId);
+  const status = providerStatus(ws, keys)[provider];
   if (!status.available) throw new HttpsError('failed-precondition', status.reason || 'Provider unavailable');
+  const k = keysOf(keys, provider); // this store's own provider account
 
   const orderSnap = await db.doc(`workspaces/${workspaceId}/orders/${orderId}`).get();
   if (!orderSnap.exists) throw new HttpsError('not-found', 'Order not found');
@@ -341,7 +429,7 @@ export const createPayment = onCall({ secrets: PAY_SECRETS }, async (req) => {
   const base = { provider, orderId, amount, currency, purpose, kind, mode: status.mode, status: 'pending', createdBy: req.auth.uid, staff, createdAt: FieldValue.serverTimestamp() };
 
   if (provider === 'razorpay') {
-    const rz = await razorpayCreateOrder(amount, currency, sessionRef.id, { workspaceId, orderId, sessionId: sessionRef.id });
+    const rz = await razorpayCreateOrder(k, amount, currency, sessionRef.id, { workspaceId, orderId, sessionId: sessionRef.id });
     await sessionRef.set({ ...base, providerRef: rz.id });
     return {
       provider, sessionId: sessionRef.id, keyId: status.keyId, providerOrderId: rz.id, amount, amountMinor: rz.amount, currency,
@@ -354,10 +442,10 @@ export const createPayment = onCall({ secrets: PAY_SECRETS }, async (req) => {
   const q = (extra) => `${ret}?provider=${provider}&w=${encodeURIComponent(workspaceId)}&s=${sessionRef.id}${extra}`;
 
   if (provider === 'stripe') {
-    const stripe = await loadStripe();
+    const stripe = await loadStripe(k.secretKey);
     const cs = await stripe.checkout.sessions.create({
       mode: 'payment',
-      line_items: [{ quantity: 1, price_data: { currency: currency.toLowerCase(), unit_amount: minor(amount), product_data: { name: `${name} — Order ${label}` } } }],
+      line_items: [{ quantity: 1, price_data: { currency: currency.toLowerCase(), unit_amount: minorFor(amount, currency), product_data: { name: `${name} — Order ${label}` } } }],
       customer_email: isEmail(o.customerEmail) ? o.customerEmail : undefined,
       success_url: q('&cs={CHECKOUT_SESSION_ID}'),
       cancel_url: q('&cancelled=1'),
@@ -368,9 +456,9 @@ export const createPayment = onCall({ secrets: PAY_SECRETS }, async (req) => {
   }
 
   // PayPal
-  const r = await paypalApi('POST', '/v2/checkout/orders', {
+  const r = await paypalApi(k, 'POST', '/v2/checkout/orders', {
     intent: 'CAPTURE',
-    purchase_units: [{ reference_id: sessionRef.id, custom_id: `${workspaceId}:${orderId}`, description: `${name} — Order ${label}`.slice(0, 127), amount: { currency_code: currency, value: amount.toFixed(2) } }],
+    purchase_units: [{ reference_id: sessionRef.id, custom_id: `${workspaceId}:${orderId}`, description: `${name} — Order ${label}`.slice(0, 127), amount: { currency_code: currency, value: amount.toFixed(ZERO_DECIMAL.has(currency) ? 0 : 2) } }],
     application_context: { brand_name: name.slice(0, 127), user_action: 'PAY_NOW', shipping_preference: 'NO_SHIPPING', return_url: q(''), cancel_url: q('&cancelled=1') },
   });
   if (!r.ok) throw new HttpsError('failed-precondition', `PayPal: ${r.body?.message || r.status}`);
@@ -382,7 +470,7 @@ export const createPayment = onCall({ secrets: PAY_SECRETS }, async (req) => {
 // =====================================================================
 // Callable: verifyPayment — confirms with the provider, then records it.
 // =====================================================================
-export const verifyPayment = onCall({ secrets: [...PAY_SECRETS, ...MAIL_SECRETS] }, async (req) => {
+export const verifyPayment = onCall({ secrets: MAIL_SECRETS }, async (req) => {
   const { workspaceId, sessionId, razorpay, stripeSessionId, paypalToken } = req.data || {};
   if (!workspaceId || !sessionId) throw new HttpsError('invalid-argument', 'workspaceId and sessionId are required');
   const ws = await loadWorkspace(workspaceId);
@@ -392,25 +480,28 @@ export const verifyPayment = onCall({ secrets: [...PAY_SECRETS, ...MAIL_SECRETS]
   const s = ses.data();
   const result = (extra = {}) => ({ ok: true, amount: s.amount, currency: s.currency, provider: s.provider, orderId: s.orderId, storeName: storeName(ws), slug: ws.slug, mode: s.mode, ...extra });
   if (s.status === 'paid') return result({ already: true });
+  // Verified against the same store's own provider account that created the payment.
+  const k = keysOf(await loadPaymentKeys(workspaceId), s.provider);
+  if (!k) throw new HttpsError('failed-precondition', `${PROVIDER_NAMES[s.provider] || 'The provider'} is no longer connected for this store.`);
 
   let txnId;
   if (s.provider === 'razorpay') {
     const { paymentId, signature } = razorpay || {};
     if (!paymentId || !signature) throw new HttpsError('invalid-argument', 'Missing Razorpay payment details');
-    const expected = crypto.createHmac('sha256', RAZORPAY_KEY_SECRET.value()).update(`${s.providerRef}|${paymentId}`).digest('hex');
+    const expected = crypto.createHmac('sha256', k.keySecret).update(`${s.providerRef}|${paymentId}`).digest('hex');
     const ok = expected.length === signature.length && crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(signature));
     if (!ok) throw new HttpsError('permission-denied', 'Payment signature mismatch');
     txnId = paymentId;
   } else if (s.provider === 'stripe') {
     if (stripeSessionId !== s.providerRef) throw new HttpsError('invalid-argument', 'Session mismatch');
-    const stripe = await loadStripe();
+    const stripe = await loadStripe(k.secretKey);
     const cs = await stripe.checkout.sessions.retrieve(stripeSessionId);
     if (cs.payment_status !== 'paid') return { ok: false, status: cs.payment_status, message: 'Payment not completed yet.' };
     txnId = typeof cs.payment_intent === 'string' ? cs.payment_intent : cs.payment_intent?.id || cs.id;
   } else {
     if (paypalToken !== s.providerRef) throw new HttpsError('invalid-argument', 'Order mismatch');
-    let r = await paypalApi('POST', `/v2/checkout/orders/${s.providerRef}/capture`);
-    if (!r.ok && r.body?.details?.some((d) => d.issue === 'ORDER_ALREADY_CAPTURED')) r = await paypalApi('GET', `/v2/checkout/orders/${s.providerRef}`);
+    let r = await paypalApi(k, 'POST', `/v2/checkout/orders/${s.providerRef}/capture`);
+    if (!r.ok && r.body?.details?.some((d) => d.issue === 'ORDER_ALREADY_CAPTURED')) r = await paypalApi(k, 'GET', `/v2/checkout/orders/${s.providerRef}`);
     if (!r.ok || r.body.status !== 'COMPLETED') return { ok: false, status: r.body?.status || r.status, message: 'Payment was not approved.' };
     txnId = r.body.purchase_units?.[0]?.payments?.captures?.[0]?.id || s.providerRef;
   }

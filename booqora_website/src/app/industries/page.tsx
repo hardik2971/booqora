@@ -46,7 +46,7 @@ export default function IndustriesPage() {
           </Reveal>
           <Reveal delay={0.22} className="mt-9 flex justify-center">
             <PrimaryButton href={site.signupUrl} size="lg">
-              Start free trial
+              Create your workspace
             </PrimaryButton>
           </Reveal>
         </div>

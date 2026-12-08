@@ -7,7 +7,7 @@ import '../../data/session.dart';
 import '../../widgets/anim.dart';
 import '../../widgets/common.dart';
 import '../../widgets/mobile.dart';
-import 'billing_settings.dart';
+import 'account_settings.dart';
 import 'custom_fields_settings.dart';
 import 'documents_settings.dart';
 import 'emails_settings.dart';
@@ -48,7 +48,7 @@ const _groups = <(String, List<_Entry>)>[
   ('Account', [
     _Entry('security', 'Security', '2FA, IP allow-list, SSO', Icons.shield_rounded, Color(0xFF475569)),
     _Entry('team', 'Team', 'Members, roles and invites', Icons.group_rounded, Color(0xFF0891B2)),
-    _Entry('billing', 'Account and billing', 'Plan, billing info, usage', Icons.workspace_premium_rounded, Color(0xFFB45309)),
+    _Entry('account', 'Account', 'Workspace and usage', Icons.manage_accounts_rounded, Color(0xFFB45309)),
   ]),
 ];
 
@@ -72,7 +72,7 @@ class SettingsPage extends StatelessWidget {
       'translations' => const TranslationsSettings(),
       'security' => const SecuritySettings(),
       'team' => const TeamSettings(),
-      'billing' => const BillingSettings(),
+      'account' => const AccountSettings(),
       _ => const _SettingsMenu(),
     };
   }
@@ -119,7 +119,7 @@ class _SettingsMenu extends StatelessWidget {
                         Text(ws?.s('name', 'Workspace') ?? 'Workspace',
                             maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 17)),
                         const SizedBox(height: 2),
-                        Text('${Fmt.label(ws?.s('plan', 'trial') ?? 'trial')} plan · ${Fmt.label(s.role)}',
+                        Text('Workspace · ${Fmt.label(s.role)}',
                             style: const TextStyle(color: Colors.white70, fontSize: 12.5)),
                       ]),
                     ),

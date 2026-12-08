@@ -22,7 +22,7 @@ const helpCategories = <String, IconData>{
   'Online store': Icons.storefront_outlined,
   'Payments': Icons.credit_card_outlined,
   'Reports': Icons.query_stats_rounded,
-  'Account & billing': Icons.manage_accounts_outlined,
+  'Account': Icons.manage_accounts_outlined,
 };
 
 const helpArticles = <HelpArticle>[
@@ -243,7 +243,7 @@ const helpArticles = <HelpArticle>[
     routeLabel: 'Open reports',
   ),
   HelpArticle(
-    'Account & billing',
+    'Account',
     'Managing your profile and password',
     'Keep your account details up to date.',
     [
@@ -255,7 +255,7 @@ const helpArticles = <HelpArticle>[
     routeLabel: 'Open profile',
   ),
   HelpArticle(
-    'Account & billing',
+    'Account',
     'Company details and branding',
     'Set the information that appears on documents.',
     [

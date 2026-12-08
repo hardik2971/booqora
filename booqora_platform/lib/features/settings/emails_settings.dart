@@ -146,7 +146,7 @@ class _EmailsSettingsState extends SettingsState<EmailsSettings> {
           children: [
             FieldGrid(children: [
               Field(label: 'From name', controller: text('fromName'), hint: 'Your company name'),
-              Field(label: 'Reply-to email', controller: text('replyTo'), hint: 'hello@yourcompany.com', keyboardType: TextInputType.emailAddress),
+              Field(label: 'Reply-to email', controller: text('replyTo'), hint: 'hello@example.com', keyboardType: TextInputType.emailAddress),
             ]),
             Container(
               padding: const EdgeInsets.all(14),

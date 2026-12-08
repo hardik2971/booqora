@@ -226,7 +226,7 @@ class _EmailsSettingsState extends SettingsState<EmailsSettings> {
           description: "How your emails appear in your customer's inbox.",
           children: [
             Field(label: 'From name', controller: text('fromName'), hint: 'Your company name'),
-            Field(label: 'Reply-to email', controller: text('replyTo'), hint: 'hello@yourcompany.com', keyboardType: TextInputType.emailAddress),
+            Field(label: 'Reply-to email', controller: text('replyTo'), hint: 'hello@example.com', keyboardType: TextInputType.emailAddress),
             if (fromName.isNotEmpty)
               Text('Preview: "$fromName" <notifications@booqora.app>', style: const TextStyle(color: AppColors.inkSoft, fontSize: 13)),
             SoftBox(

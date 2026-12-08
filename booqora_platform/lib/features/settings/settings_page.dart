@@ -5,7 +5,7 @@ import '../../core/theme.dart';
 import '../../widgets/anim.dart';
 import '../../widgets/common.dart';
 import '../../widgets/page.dart';
-import 'billing_settings.dart';
+import 'account_settings.dart';
 import 'custom_fields_settings.dart';
 import 'documents_settings.dart';
 import 'emails_settings.dart';
@@ -39,7 +39,7 @@ const _entries = [
   _NavEntry('translations', 'Translations', Icons.translate),
   _NavEntry('security', 'Security', Icons.shield_outlined),
   _NavEntry('team', 'Team', Icons.group_outlined),
-  _NavEntry('billing', 'Account and billing', Icons.workspace_premium_outlined),
+  _NavEntry('account', 'Account', Icons.manage_accounts_outlined),
 ];
 
 class SettingsPage extends StatelessWidget {
@@ -58,7 +58,7 @@ class SettingsPage extends StatelessWidget {
         'translations' => const TranslationsSettings(),
         'security' => const SecuritySettings(),
         'team' => const TeamSettings(),
-        'billing' => const BillingSettings(),
+        'account' => const AccountSettings(),
         _ => const GeneralSettings(),
       };
 

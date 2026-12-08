@@ -72,10 +72,10 @@ async function FeatureContent({ params }: { params: PageProps<"/features/[slug]"
               </Reveal>
               <Reveal delay={0.22} className="mt-9 flex flex-col gap-3 sm:flex-row">
                 <PrimaryButton href={site.signupUrl} size="lg">
-                  Start free trial
+                  Create your workspace
                 </PrimaryButton>
-                <GhostButton href="/pricing" size="lg" dark>
-                  See pricing
+                <GhostButton href="/features" size="lg" dark>
+                  All features
                 </GhostButton>
               </Reveal>
             </div>
@@ -86,7 +86,7 @@ async function FeatureContent({ params }: { params: PageProps<"/features/[slug]"
               </TiltIn>
               {f.highlights[0] && (
                 <Float className="absolute -bottom-7 -left-3 sm:-left-8" delay={0.6} distance={9}>
-                  <Chip icon={<CheckCircle2 />} tone="green" label={f.highlights[0].title} sub="Included in every plan" />
+                  <Chip icon={<CheckCircle2 />} tone="green" label={f.highlights[0].title} sub="Included in Booqora" />
                 </Float>
               )}
               {f.highlights[1] && (

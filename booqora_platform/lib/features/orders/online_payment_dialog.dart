@@ -123,9 +123,9 @@ class _OnlinePaymentDialogState extends State<_OnlinePaymentDialog> {
       await Payments.sendEmail(
         workspaceId: Db.wid,
         to: to,
-        subject: 'Payment request for order ${widget.orderLabel} — ${widget.companyName}',
+        subject: 'Payment request for ${widget.orderLabel} — ${widget.companyName}',
         body: 'Hi ${widget.customerName.isEmpty ? 'there' : widget.customerName},\n\n'
-            'Please use the secure link below to pay ${Fmt.money(_amt)} for order ${widget.orderLabel}:\n\n$_link\n\n'
+            'Please use the secure link below to pay ${Fmt.money(_amt)} for ${widget.orderLabel}:\n\n$_link\n\n'
             'Kind regards,\n${widget.companyName}',
         context: 'payments',
         entityId: widget.orderId,

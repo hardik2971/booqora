@@ -131,9 +131,9 @@ async function PostContent({ params }: { params: PageProps<"/blog/[slug]">["para
         </div>
         <div className="mx-auto mt-14 max-w-3xl rounded-[2rem] bg-aurora p-8 text-white sm:p-10">
           <p className="font-display text-2xl font-extrabold">Run your rental business on Booqora</p>
-          <p className="mt-2 text-white/70">Online bookings, inventory, payments and invoices in one place. Free for {site.trialDays} days, no credit card required.</p>
+          <p className="mt-2 text-white/70">Online bookings, inventory, payments and invoices in one place, on the web and on your phone.</p>
           <div className="mt-6">
-            <PrimaryButton href={site.signupUrl}>Start free trial</PrimaryButton>
+            <PrimaryButton href={site.signupUrl}>Create your workspace</PrimaryButton>
           </div>
         </div>
         <div className="mx-auto mt-14 max-w-3xl">

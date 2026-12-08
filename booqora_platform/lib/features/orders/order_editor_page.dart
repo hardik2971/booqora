@@ -805,7 +805,7 @@ class _OrderEditorPageState extends State<OrderEditorPage> {
     await showOnlinePaymentDialog(
       context,
       orderId: saved.$1,
-      orderLabel: _number > 0 ? '#$_number' : 'order',
+      orderLabel: _number > 0 ? 'order #$_number' : 'this order',
       due: OrderX.dueOf(_totals['total']!, _paid),
       customerName: _customerName,
       customerEmail: _customerEmail,
@@ -998,7 +998,7 @@ class _OrderEditorPageState extends State<OrderEditorPage> {
           Icon(icon, size: 18, color: AppColors.primary),
           const SizedBox(width: 8),
           Expanded(child: Text(t, style: Theme.of(context).textTheme.titleMedium)),
-          if (trailing != null) trailing,
+          ?trailing,
         ]),
       );
 

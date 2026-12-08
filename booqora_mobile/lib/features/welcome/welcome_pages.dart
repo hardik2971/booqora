@@ -359,7 +359,7 @@ class _ProgressNext extends StatelessWidget {
               child: TweenAnimationBuilder<double>(
                 tween: Tween(end: progress),
                 duration: const Duration(milliseconds: 400),
-                builder: (_, v, __) => CustomPaint(painter: _RingPainter(v)),
+                builder: (_, v, _) => CustomPaint(painter: _RingPainter(v)),
               ),
             ),
           AnimatedContainer(
@@ -456,7 +456,7 @@ class IntroPage extends StatelessWidget {
                     style: TextStyle(color: Colors.white70, fontSize: 15.5, height: 1.5),
                   ).enter(3),
                   const SizedBox(height: 28),
-                  GradientButton(label: 'Create free account', icon: Icons.rocket_launch_rounded, onPressed: () => context.push('/signup')).enter(4),
+                  GradientButton(label: 'Create account', icon: Icons.rocket_launch_rounded, onPressed: () => context.push('/signup')).enter(4),
                   const SizedBox(height: 12),
                   PressScale(
                     onTap: () => context.push('/login'),
@@ -472,7 +472,7 @@ class IntroPage extends StatelessWidget {
                     ),
                   ).enter(5),
                   const SizedBox(height: 16),
-                  const Text('14-day free trial · No credit card required', style: TextStyle(color: Colors.white54, fontSize: 12.5)).enter(6),
+                  const Text('Web platform and Android app · One shared account', style: TextStyle(color: Colors.white54, fontSize: 12.5)).enter(6),
                   SizedBox(height: pad.bottom > 0 ? 8 : 20),
                 ]),
               ),

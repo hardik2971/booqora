@@ -95,7 +95,6 @@ export function SiteHeader() {
           <div className="hidden items-center gap-1 lg:flex">
             {navItem("product", "Product")}
             {navItem("industries", "Industries")}
-            {plainLink("/pricing", "Pricing")}
             {plainLink("/integrations", "Integrations")}
             {navItem("resources", "Resources")}
           </div>
@@ -104,7 +103,7 @@ export function SiteHeader() {
             <a href={site.loginUrl} className={cn("rounded-full px-4 py-2 text-[0.94rem] font-semibold transition-colors", solid ? "text-ink hover:bg-haze" : "text-white hover:bg-white/10")}>
               Log in
             </a>
-            <PrimaryButton href={site.signupUrl}>Start free trial</PrimaryButton>
+            <PrimaryButton href={site.signupUrl}>Create your workspace</PrimaryButton>
           </div>
 
           <button
@@ -179,7 +178,7 @@ function ProductMenu() {
         <Link href="/mobile-app" className="group relative block">
           <Smartphone className="size-8 text-lavender" />
           <p className="mt-4 font-display text-xl font-extrabold">Booqora in your pocket</p>
-          <p className="mt-2 text-sm text-white/70">Bookings, payments, barcode scanning and invoices on Android and iOS.</p>
+          <p className="mt-2 text-sm text-white/70">Bookings, payments, barcode scanning and invoices on Android.</p>
           <span className="mt-5 inline-flex items-center gap-1.5 text-sm font-bold text-lavender">
             Explore the app <ArrowRight className="size-4 transition group-hover:translate-x-1" />
           </span>
@@ -276,9 +275,6 @@ function MobileMenu({ onClose }: { onClose: () => void }) {
               ))}
             </div>,
           )}
-          <Link href="/pricing" className="block border-b border-line py-4 text-lg font-bold text-ink">
-            Pricing
-          </Link>
           <Link href="/integrations" className="block border-b border-line py-4 text-lg font-bold text-ink">
             Integrations
           </Link>
@@ -299,7 +295,7 @@ function MobileMenu({ onClose }: { onClose: () => void }) {
             Log in
           </a>
           <PrimaryButton href={site.signupUrl} className="h-12">
-            Start free trial
+            Create your workspace
           </PrimaryButton>
         </div>
       </motion.div>

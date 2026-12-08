@@ -13,16 +13,10 @@ import '../../widgets/inputs.dart';
 import '../../widgets/table.dart';
 import 'settings_kit.dart';
 
-const _seats = {'trial': 5, 'starter': 3, 'pro': 10, 'business': 25};
-
 class TeamSettings extends StatelessWidget {
   const TeamSettings({super.key});
 
-  Future<void> _invite(BuildContext context, int seatsLeft) async {
-    if (seatsLeft <= 0) {
-      toast(context, 'No seats left on your plan. Upgrade to invite more people.', error: true);
-      return;
-    }
+  Future<void> _invite(BuildContext context) async {
     final email = TextEditingController();
     var role = 'member';
     final ok = await formDialog(
@@ -75,8 +69,6 @@ class TeamSettings extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = Session.instance;
-    final plan = s.workspace?.s('plan', 'trial') ?? 'trial';
-    final seats = _seats[plan] ?? 5;
     return StreamBuilder<List<Doc>>(
       stream: Db.watch(C.members, orderBy: 'joinedAt', desc: false),
       builder: (context, ms) {
@@ -85,22 +77,20 @@ class TeamSettings extends StatelessWidget {
           builder: (context, inv) {
             final members = (ms.data ?? []).where((m) => m.b('active', true)).toList();
             final invites = (inv.data?.docs ?? []).map(Doc.of).toList();
-            final used = members.length + invites.length;
-            final left = (seats - used).clamp(0, 999);
             return SettingsView(
-              title: 'Team — ${members.length} active, $left seats left',
-              subtitle: 'Invite colleagues and choose what they can access. Your ${Fmt.label(plan)} plan includes $seats seats.',
+              title: 'Team — ${members.length} active',
+              subtitle: 'Invite colleagues and choose what they can access. There is no limit on the number of team members.',
               actions: [
                 if (s.isAdmin)
                   FilledButton.icon(
-                    onPressed: () => _invite(context, left),
+                    onPressed: () => _invite(context),
                     icon: const Icon(Icons.person_add_alt_1, size: 18),
                     label: const Text('Invite team member'),
                   ),
               ],
               children: [
                 if (!s.isAdmin) ...[adminOnly(), const SizedBox(height: 16)],
-                _SeatBar(used: used, seats: seats).enter(1),
+                _TeamSummary(members: members.length, invites: invites.length).enter(1),
                 const SizedBox(height: 20),
                 if (ms.hasError)
                   ErrorView(ms.error!)
@@ -135,15 +125,13 @@ class TeamSettings extends StatelessWidget {
   }
 }
 
-class _SeatBar extends StatelessWidget {
-  final int used;
-  final int seats;
-  const _SeatBar({required this.used, required this.seats});
+class _TeamSummary extends StatelessWidget {
+  final int members;
+  final int invites;
+  const _TeamSummary({required this.members, required this.invites});
 
   @override
   Widget build(BuildContext context) {
-    final ratio = seats == 0 ? 1.0 : (used / seats).clamp(0.0, 1.0);
-    final color = ratio >= 1 ? AppColors.danger : (ratio > 0.8 ? AppColors.warning : AppColors.primary);
     return AppCard(
       child: Row(children: [
         Container(
@@ -155,17 +143,10 @@ class _SeatBar extends StatelessWidget {
         const SizedBox(width: 16),
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('$used of $seats seats used', style: const TextStyle(fontWeight: FontWeight.w700)),
-            const SizedBox(height: 8),
-            TweenAnimationBuilder<double>(
-              tween: Tween(begin: 0, end: ratio),
-              duration: const Duration(milliseconds: 700),
-              curve: Curves.easeOutCubic,
-              builder: (_, v, _) => ClipRRect(
-                borderRadius: BorderRadius.circular(6),
-                child: LinearProgressIndicator(value: v, minHeight: 8, color: color, backgroundColor: const Color(0xFFEFEBF8)),
-              ),
-            ),
+            Text('$members team member${members == 1 ? '' : 's'}', style: const TextStyle(fontWeight: FontWeight.w700)),
+            const SizedBox(height: 4),
+            Text(invites == 0 ? 'No pending invites' : '$invites pending invite${invites == 1 ? '' : 's'}',
+                style: const TextStyle(color: AppColors.muted, fontSize: 13)),
           ]),
         ),
       ]),

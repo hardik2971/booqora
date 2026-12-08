@@ -231,11 +231,11 @@ class InventoryIllustration extends StatelessWidget {
       child: Stack(clipBehavior: Clip.none, alignment: Alignment.center, children: [
         Transform.translate(
           offset: const Offset(-34, -62),
-          child: Transform.rotate(angle: -0.12, child: product(Icons.photo_camera_rounded, 'Canon R100', '4 in stock', const Color(0xFF8B5CF6))),
+          child: Transform.rotate(angle: -0.12, child: product(Icons.photo_camera_rounded, 'Camera Kit', '4 in stock', const Color(0xFF8B5CF6))),
         ).animate().slideX(begin: -0.6, end: 0, duration: 700.ms, curve: Curves.easeOutCubic).fadeIn(),
         Transform.translate(
           offset: const Offset(40, -6),
-          child: Transform.rotate(angle: 0.08, child: product(Icons.light_mode_rounded, 'Godox SL60', '6 in stock', const Color(0xFFF59E0B))),
+          child: Transform.rotate(angle: 0.08, child: product(Icons.light_mode_rounded, 'LED Light 60W', '6 in stock', const Color(0xFFF59E0B))),
         ).animate(delay: 150.ms).slideX(begin: 0.6, end: 0, duration: 700.ms, curve: Curves.easeOutCubic).fadeIn(),
         Transform.translate(
           offset: const Offset(-22, 52),
@@ -345,7 +345,7 @@ class PaymentsIllustration extends StatelessWidget {
                 tween: Tween(begin: 0, end: 12480),
                 duration: const Duration(milliseconds: 1600),
                 curve: Curves.easeOutCubic,
-                builder: (_, v, __) => Text('₹${v.toStringAsFixed(0)}',
+                builder: (_, v, _) => Text('₹${v.toStringAsFixed(0)}',
                     style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900, color: _violet, letterSpacing: -0.5)),
               ),
               const Spacer(),
@@ -611,7 +611,7 @@ class _OrbitState extends State<_Orbit> with SingleTickerProviderStateMixin {
   Widget build(BuildContext context) {
     return AnimatedBuilder(
       animation: _c,
-      builder: (_, __) {
+      builder: (_, _) {
         final n = widget.icons.length;
         return Stack(alignment: Alignment.center, children: [
           for (var i = 0; i < n; i++)

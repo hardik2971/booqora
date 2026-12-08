@@ -35,6 +35,13 @@ service cloud.firestore {
       allow delete: if isAdmin(resource.data.workspaceId);
     }
 
+    // ---------- Payment provider keys (one doc per workspace) ----------
+    // Each business's own Razorpay / Stripe / PayPal keys. Server only: written and read by the
+    // `paymentAccount` and payment Cloud Functions (Admin SDK). No browser can read or write them.
+    match /paymentAccounts/{wid} {
+      allow read, write: if false;
+    }
+
     // ---------- Team invites (doc id = invitee email, lowercase) ----------
     match /invites/{email} {
       allow get: if signedIn() && (request.auth.token.email != null && emailLower() == email

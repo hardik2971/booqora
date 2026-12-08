@@ -131,14 +131,14 @@ export function CtaBand({ title = "Ready to make renting", accent = "beautifully
           {title} <span className="text-gradient-light">{accent}</span>
         </h2>
         <p className="mx-auto mt-5 max-w-xl text-lg text-white/70">
-          {lead ?? `Start your ${site.trialDays}-day free trial today. No credit card required — set up your first products in minutes.`}
+          {lead ?? "Create your workspace, connect your own payment account and set up your first products in minutes."}
         </p>
         <div className="mt-9 flex flex-col items-center justify-center gap-3 sm:flex-row">
           <PrimaryButton href={site.signupUrl} size="lg">
-            Start free trial
+            Create your workspace
           </PrimaryButton>
-          <GhostButton href="/pricing" size="lg" dark>
-            View pricing
+          <GhostButton href="/features" size="lg" dark>
+            Explore features
           </GhostButton>
         </div>
       </Reveal>
@@ -150,7 +150,7 @@ export function SiteFooter() {
   const year = 2026;
   const cols: { title: string; links: { href: string; label: string }[] }[] = [
     { title: "Product", links: [{ href: "/features", label: "All features" }, ...features.slice(0, 7).map((f) => ({ href: featureHref(f), label: f.name }))] },
-    { title: "More features", links: [...features.slice(7).map((f) => ({ href: featureHref(f), label: f.name })), { href: "/pricing", label: "Pricing" }] },
+    { title: "More features", links: [...features.slice(7).map((f) => ({ href: featureHref(f), label: f.name }))] },
     { title: "Industries", links: [{ href: "/industries", label: "All industries" }, ...industries.map((i) => ({ href: `/industries/${i.slug}`, label: i.name }))] },
     {
       title: "Company",
@@ -171,9 +171,8 @@ export function SiteFooter() {
           <Logo dark />
           <p className="mt-5 max-w-xs text-white/60">{site.tagline}. Bookings, inventory, payments and your online store — on the web and on your phone.</p>
           <div className="mt-7">
-            <PrimaryButton href={site.signupUrl}>Start free trial</PrimaryButton>
+            <PrimaryButton href={site.signupUrl}>Create your workspace</PrimaryButton>
           </div>
-          <p className="mt-4 text-sm text-white/45">{site.trialDays}-day free trial · No credit card required</p>
         </div>
         <div className="grid grid-cols-2 gap-8 sm:grid-cols-4">
           {cols.map((c) => (

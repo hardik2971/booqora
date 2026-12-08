@@ -4,9 +4,9 @@ export type Integration = { id: string; name: string; category: string; short: s
 
 /** Mirrors the app catalog inside the Booqora platform. */
 export const integrations: Integration[] = [
-  { id: "razorpay", name: "Razorpay", category: "Payments", short: "Accept UPI, cards and netbanking in India.", pricing: "Processing fees", color: "#0C2451", builtIn: true },
-  { id: "stripe", name: "Stripe", category: "Payments", short: "Accept card payments and deposits worldwide.", pricing: "Processing fees", color: "#635BFF", builtIn: true },
-  { id: "paypal", name: "PayPal", category: "Payments", short: "Let customers pay with their PayPal account.", pricing: "Processing fees", color: "#003087", builtIn: true },
+  { id: "razorpay", name: "Razorpay", category: "Payments", short: "Connect your own Razorpay account to accept UPI, cards and netbanking in India.", pricing: "Processing fees", color: "#0C2451", builtIn: true },
+  { id: "stripe", name: "Stripe", category: "Payments", short: "Connect your own Stripe account to accept card payments and deposits worldwide.", pricing: "Processing fees", color: "#635BFF", builtIn: true },
+  { id: "paypal", name: "PayPal", category: "Payments", short: "Connect your own PayPal account so customers can pay with PayPal.", pricing: "Processing fees", color: "#003087", builtIn: true },
   { id: "google-analytics", name: "Google Analytics", category: "Analytics", short: "Track visitors and conversions on your online store.", pricing: "Free", color: "#E37400" },
   { id: "meta-pixel", name: "Meta Pixel", category: "Marketing", short: "Measure ad performance on Facebook and Instagram.", pricing: "Free", color: "#0866FF" },
   { id: "mailchimp", name: "Mailchimp", category: "Marketing", short: "Sync customers who opted in to marketing.", pricing: "Free", color: "#B8A000" },
@@ -22,54 +22,12 @@ export const integrations: Integration[] = [
   { id: "tawk-to", name: "Tawk.to chat", category: "Website", short: "Add live chat to your online store.", pricing: "Free", color: "#03A84E" },
 ];
 
-export type Plan = { key: string; name: string; tagline: string; monthly: number; seats: number; features: string[]; popular?: boolean };
-
-/** Mirrors the plans in the platform's billing settings. Yearly billing saves 20%. */
-export const plans: Plan[] = [
-  {
-    key: "starter",
-    name: "Starter",
-    tagline: "For new rental shops getting organised",
-    monthly: 1499,
-    seats: 3,
-    features: ["Up to 3 team members", "Orders, inventory and customers", "Invoices, quotes and contracts", "Online store with your branding", "Mobile app for Android & iOS", "Email support"],
-  },
-  {
-    key: "pro",
-    name: "Pro",
-    tagline: "For growing businesses taking bookings online",
-    monthly: 3999,
-    seats: 10,
-    popular: true,
-    features: ["Up to 10 team members", "Everything in Starter", "Pricing structures and custom fields", "Multiple locations", "Reports and app integrations", "Priority support"],
-  },
-  {
-    key: "business",
-    name: "Business",
-    tagline: "For multi-location operations at scale",
-    monthly: 8999,
-    seats: 25,
-    features: ["Up to 25 team members", "Everything in Pro", "Security controls (2FA, IP allow-lists, SSO)", "Advanced permissions", "Dedicated onboarding manager"],
-  },
-];
-
-export const yearlyMonthly = (monthly: number) => Math.round((monthly * 12 * 0.8) / 12);
-
-export const inr = (n: number) => "₹" + n.toLocaleString("en-IN");
-
-export const pricingFaqs: Faq[] = [
-  { q: "Is there a free trial?", a: "Yes. Every new workspace starts with a 14-day free trial with full access. No credit card is required to start." },
-  { q: "How much do I save with yearly billing?", a: "Yearly billing saves 20% compared with paying monthly." },
-  { q: "Can I change plans later?", a: "Yes. Upgrade or downgrade at any time from Settings → Billing inside Booqora." },
-  { q: "Does Booqora take a cut of my payments?", a: "No. Booqora doesn't add a transaction fee. Payment providers such as Razorpay, Stripe and PayPal charge their standard processing fees." },
-  { q: "Is the mobile app included?", a: "Yes. The Booqora app for Android and iOS is included in every plan and uses the same account and data as the web platform." },
-];
-
 export const homeFaqs: Faq[] = [
   { q: "What is Booqora?", a: "Booqora is rental management software for businesses that rent out equipment, gear or furniture. It brings online bookings, inventory and availability, orders, payments, documents, customers and reports together in one platform, on the web and on your phone." },
   { q: "Who is Booqora for?", a: "Rental businesses of every size — camera and AV rental houses, party and event rental companies, bike and scooter rentals, tool hire, outdoor gear and furniture rental." },
   { q: "Can my customers book online?", a: "Yes. Every workspace includes a branded online store where customers see live availability, choose pickup or delivery, and pay online." },
-  { q: "Which payment methods are supported?", a: "Razorpay for UPI, cards, netbanking and wallets; Stripe and PayPal for card payments and payment links; plus manual cash, bank and UPI payments." },
-  { q: "Is there a mobile app?", a: "Yes. The Booqora app for Android and iOS gives you bookings, inventory, payments, barcode scanning and documents on your phone, synced in real time with the web platform." },
-  { q: "How do I get started?", a: "Create a free account, name your workspace and add your first products. The 14-day free trial needs no credit card." },
+  { q: "Which payment methods are supported?", a: "Razorpay for UPI, cards, netbanking and wallets; Stripe and PayPal for card payments and payment links; plus manual cash, bank and UPI payments. Each business connects its own Razorpay, Stripe or PayPal account, so customer payments go directly into the business's own account." },
+  { q: "Does Booqora take a cut of my payments?", a: "No. Payments go straight to your own Razorpay, Stripe or PayPal account. The payment providers charge their standard processing fees." },
+  { q: "Is there a mobile app?", a: "Yes. The Booqora app for Android gives you bookings, inventory, payments, barcode scanning and documents on your phone, synced in real time with the web platform." },
+  { q: "How do I get started?", a: "Create your account, name your workspace, add your first products and connect your own payment account." },
 ];
