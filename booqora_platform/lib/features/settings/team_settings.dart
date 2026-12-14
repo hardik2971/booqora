@@ -1,4 +1,4 @@
-import 'package:cloud_firestore/cloud_firestore.dart' show FieldValue, QuerySnapshot;
+import 'package:cloud_firestore/cloud_firestore.dart' show FieldValue, FirebaseException, QuerySnapshot;
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
@@ -52,13 +52,21 @@ class TeamSettings extends StatelessWidget {
       ]),
       onSave: () async {
         final e = email.text.trim().toLowerCase();
-        await Db.fs.collection(C.invites).doc(e).set({
-          'workspaceId': Db.wid,
-          'workspaceName': Session.instance.workspace?.s('name') ?? '',
-          'role': role,
-          'invitedBy': Session.instance.displayName,
-          'createdAt': FieldValue.serverTimestamp(),
-        });
+        try {
+          await Db.fs.collection(C.invites).doc(e).set({
+            'workspaceId': Db.wid,
+            'workspaceName': Session.instance.workspace?.s('name') ?? '',
+            'role': role,
+            'invitedBy': Session.instance.displayName,
+            'createdAt': FieldValue.serverTimestamp(),
+          });
+        } on FirebaseException catch (err) {
+          // The rules refuse to overwrite a pending invite that belongs to another workspace.
+          if (err.code == 'permission-denied') {
+            throw Exception('$e cannot be invited right now. It may already have a pending invitation from another workspace.');
+          }
+          rethrow;
+        }
         await Session.instance.markOnboarding('team');
       },
     );

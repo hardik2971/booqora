@@ -47,7 +47,13 @@ service cloud.firestore {
       allow get: if signedIn() && (request.auth.token.email != null && emailLower() == email
                                   || isMember(resource.data.workspaceId));
       allow list: if signedIn() && isMember(resource.data.workspaceId);
-      allow create, update: if isAdmin(request.resource.data.workspaceId)
+      // Create: only an admin of the workspace the invite is for.
+      allow create: if isAdmin(request.resource.data.workspaceId)
+        && request.resource.data.role in ['admin', 'member'];
+      // Update: only an admin of the workspace that owns the pending invite, and the
+      // invite can never be moved to another workspace.
+      allow update: if isAdmin(resource.data.workspaceId)
+        && request.resource.data.workspaceId == resource.data.workspaceId
         && request.resource.data.role in ['admin', 'member'];
       allow delete: if signedIn() && ((request.auth.token.email != null && emailLower() == email)
                                      || isAdmin(resource.data.workspaceId));
