@@ -20,6 +20,9 @@ class Session extends ChangeNotifier {
   Doc? workspace;
   Doc? member;
   Doc? pendingInvite;
+
+  /// True once a verification e-mail was sent in this session.
+  bool verificationSent = false;
   bool authResolved = false;
   bool loading = true;
 
@@ -28,6 +31,7 @@ class Session extends ChangeNotifier {
 
   String? get workspaceId => profile?.s('workspaceId').isNotEmpty == true ? profile!.s('workspaceId') : null;
   bool get signedIn => user != null && !(user!.isAnonymous);
+  bool get emailVerified => user?.emailVerified ?? false;
   bool get hasWorkspace => workspace != null && member != null;
   String get displayName {
     final n = profile?.s('name') ?? '';
@@ -70,6 +74,7 @@ class Session extends ChangeNotifier {
     workspace = null;
     member = null;
     pendingInvite = null;
+    verificationSent = false;
     _activeWid = null;
     _wsSub = null;
     _memberSub = null;
@@ -91,6 +96,14 @@ class Session extends ChangeNotifier {
       if (wid != null) {
         loading = true;
         notifyListeners();
+        // Just created or joined: the snapshot arrives before the server has the membership, and
+        // the rules would refuse the workspace. Wait for the write to finish first.
+        if (s.metadata.hasPendingWrites) {
+          try {
+            await _fs.waitForPendingWrites();
+          } catch (_) {}
+          if (_activeWid != wid || user?.uid != u.uid) return;
+        }
       }
       await _wsSub?.cancel();
       await _memberSub?.cancel();
@@ -142,15 +155,59 @@ class Session extends ChangeNotifier {
     });
   }
 
+  /// Looks up the invite for the signed-in e-mail. The security rules only show it to a
+  /// verified address, so an unverified user is asked to verify first (see [checkVerification]).
   Future<void> _checkInvite() async {
+    pendingInvite = null;
     final email = user?.email?.toLowerCase();
     if (email == null) return;
-    try {
-      final s = await _fs.collection(C.invites).doc(email).get();
-      pendingInvite = s.exists ? Doc.of(s) : null;
-    } catch (_) {
-      pendingInvite = null;
+    if (!emailVerified) {
+      try {
+        await _reloadUser(); // the link may have been opened since the last sign-in
+      } catch (_) {}
     }
+    if (!emailVerified) return;
+    for (var attempt = 0; attempt < 3; attempt++) {
+      try {
+        final s = await _fs.collection(C.invites).doc(email).get();
+        pendingInvite = s.exists ? Doc.of(s) : null;
+        return;
+      } on FirebaseException catch (e) {
+        if (e.code != 'permission-denied') return;
+        // The ID token was issued before the address was verified: refresh it and try again.
+        try {
+          await _auth.currentUser?.getIdToken(true);
+        } catch (_) {
+          return;
+        }
+        await Future.delayed(Duration(milliseconds: 300 * (attempt + 1)));
+      }
+    }
+  }
+
+  /// Reloads the account and, once verified, refreshes the ID token that the security rules read.
+  Future<void> _reloadUser() async {
+    final uid = user?.uid;
+    await _auth.currentUser?.reload();
+    final fresh = _auth.currentUser;
+    if (fresh == null || fresh.uid != uid) return;
+    user = fresh;
+    if (fresh.emailVerified) await fresh.getIdToken(true);
+  }
+
+  Future<void> sendVerification() async {
+    await _auth.currentUser?.sendEmailVerification();
+    verificationSent = true;
+    notifyListeners();
+  }
+
+  /// Called after the user opened the link. Returns whether the address is verified now and
+  /// loads the pending invite, if there is one.
+  Future<bool> checkVerification() async {
+    await _reloadUser();
+    if (emailVerified) await _checkInvite();
+    notifyListeners();
+    return emailVerified;
   }
 
   // ---------------- Auth ----------------
@@ -166,6 +223,11 @@ class Session extends ChangeNotifier {
       'locale': 'en',
       'createdAt': FieldValue.serverTimestamp(),
     }, SetOptions(merge: true));
+    try {
+      await sendVerification();
+    } catch (_) {
+      // The account exists either way; the onboarding page offers to send the e-mail again.
+    }
   }
 
   Future<void> resetPassword(String email) => _auth.sendPasswordResetEmail(email: email.trim());
@@ -324,11 +386,12 @@ class Session extends ChangeNotifier {
     await batch.commit();
   }
 
-  /// Accepts the pending invite for the signed-in user.
+  /// Accepts the pending invite for the signed-in user. Needs a verified e-mail address.
   Future<void> acceptInvite() async {
     final inv = pendingInvite;
     final u = user;
     if (inv == null || u == null) return;
+    if (!emailVerified) throw Exception('Verify your email address before you accept the invitation.');
     final wid = inv.s('workspaceId');
     final batch = _fs.batch();
     batch.set(_fs.collection(C.workspaces).doc(wid).collection(C.members).doc(u.uid), {

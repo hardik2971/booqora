@@ -48,7 +48,7 @@ class TeamSettings extends StatelessWidget {
           onChanged: (r) => setS(() => role = r),
         ),
         const SizedBox(height: 4),
-        const InfoBanner('They will join automatically when they sign up or sign in with this email.', tone: Tone.brand),
+        const InfoBanner('They sign up or sign in with this email, verify it, and then accept the invitation.', tone: Tone.brand),
       ]),
       onSave: () async {
         final e = email.text.trim().toLowerCase();
@@ -71,7 +71,7 @@ class TeamSettings extends StatelessWidget {
       },
     );
     email.dispose();
-    if (ok && context.mounted) toast(context, 'Invitation created. They will join automatically when they sign up or sign in with this email.');
+    if (ok && context.mounted) toast(context, 'Invitation created. They can accept it after they sign in with this email and verify it.');
   }
 
   @override
@@ -107,7 +107,7 @@ class TeamSettings extends StatelessWidget {
                 else
                   _MembersTable(members: members).enter(2),
                 const SizedBox(height: 28),
-                SectionTitle('Pending invites', subtitle: 'Invitations waiting for the person to sign up or sign in').enter(3),
+                SectionTitle('Pending invites', subtitle: 'Invitations waiting for the person to sign in, verify their email and accept').enter(3),
                 if (invites.isEmpty)
                   AppCard(
                     child: Row(children: const [

@@ -17,6 +17,11 @@ service cloud.firestore {
     function role(wid) { return get(memberPath(wid, uid())).data.role; }
     function isAdmin(wid) { return isMember(wid) && role(wid) in ['owner', 'admin']; }
     function emailLower() { return request.auth.token.email.lower(); }
+    // Anyone can register any address, so an e-mail only proves identity once it is verified.
+    // Every rule that matches an invite by e-mail must go through this check.
+    function hasVerifiedEmail() {
+      return signedIn() && request.auth.token.email != null && request.auth.token.email_verified == true;
+    }
 
     // ---------- Users ----------
     match /users/{userId} {
@@ -43,9 +48,10 @@ service cloud.firestore {
     }
 
     // ---------- Team invites (doc id = invitee email, lowercase) ----------
+    // The invitee can read, accept or decline it only with a verified e-mail address.
     match /invites/{email} {
-      allow get: if signedIn() && (request.auth.token.email != null && emailLower() == email
-                                  || isMember(resource.data.workspaceId));
+      allow get: if (hasVerifiedEmail() && emailLower() == email)
+        || isMember(resource.data.workspaceId);
       allow list: if signedIn() && isMember(resource.data.workspaceId);
       // Create: only an admin of the workspace the invite is for.
       allow create: if isAdmin(request.resource.data.workspaceId)
@@ -55,8 +61,8 @@ service cloud.firestore {
       allow update: if isAdmin(resource.data.workspaceId)
         && request.resource.data.workspaceId == resource.data.workspaceId
         && request.resource.data.role in ['admin', 'member'];
-      allow delete: if signedIn() && ((request.auth.token.email != null && emailLower() == email)
-                                     || isAdmin(resource.data.workspaceId));
+      allow delete: if (hasVerifiedEmail() && emailLower() == email)
+        || isAdmin(resource.data.workspaceId);
     }
 
     // ---------- Workspaces ----------
@@ -68,10 +74,11 @@ service cloud.firestore {
 
       match /members/{memberId} {
         allow read: if isMember(wid) || (signedIn() && uid() == memberId);
-        // Owner bootstrap (same batch as the workspace) or accepting an invite.
+        // Owner bootstrap (same batch as the workspace) or accepting an invite
+        // (only with a verified e-mail address that matches the invite).
         allow create: if signedIn() && uid() == memberId && (
           (getAfter(wsPath(wid)).data.ownerId == uid() && request.resource.data.role == 'owner')
-          || (request.auth.token.email != null
+          || (hasVerifiedEmail()
               && exists(/databases/$(database)/documents/invites/$(emailLower()))
               && get(/databases/$(database)/documents/invites/$(emailLower())).data.workspaceId == wid
               && request.resource.data.role == get(/databases/$(database)/documents/invites/$(emailLower())).data.role)

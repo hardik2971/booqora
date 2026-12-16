@@ -467,6 +467,10 @@ class _WorkspaceOnboardingPageState extends State<WorkspaceOnboardingPage> {
         key: _form,
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           _heading(context, 'Set up your workspace', 'Tell us a little about your rental business.'),
+          if (!s.emailVerified) ...[
+            const _VerifyEmailCard(),
+            const SizedBox(height: 20),
+          ],
           if (invite != null) ...[
             AppCard(
               color: AppColors.primarySoft,
@@ -531,6 +535,77 @@ class NotFoundPage extends StatelessWidget {
         actionLabel: 'Go to dashboard',
         onAction: () => context.go('/'),
       ),
+    );
+  }
+}
+
+/// Shown while the e-mail address is not verified. Team invitations are tied to an e-mail address,
+/// so the security rules only show them (and let them be accepted) once the address is verified.
+/// The card appears whether or not an invitation exists, so it never reveals one.
+class _VerifyEmailCard extends StatefulWidget {
+  const _VerifyEmailCard();
+  @override
+  State<_VerifyEmailCard> createState() => _VerifyEmailCardState();
+}
+
+class _VerifyEmailCardState extends State<_VerifyEmailCard> {
+  bool _busy = false;
+
+  Future<void> _run(Future<void> Function() action) async {
+    setState(() => _busy = true);
+    try {
+      await action();
+    } catch (e) {
+      if (mounted) toast(context, authError(e), error: true);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _check() => _run(() async {
+        final messenger = ScaffoldMessenger.of(context);
+        final verified = await Session.instance.checkVerification();
+        final invited = Session.instance.pendingInvite != null;
+        messenger
+          ..hideCurrentSnackBar()
+          ..showSnackBar(SnackBar(
+            content: Text(!verified
+                ? 'Not verified yet. Open the link in the email first.'
+                : invited
+                    ? 'Email verified. You can accept your invitation now.'
+                    : 'Email verified. There is no invitation for this address, so you can create your own workspace.'),
+          ));
+      });
+
+  Future<void> _send() => _run(() async {
+        await Session.instance.sendVerification();
+        if (mounted) toast(context, 'Verification email sent to ${Session.instance.user?.email}');
+      });
+
+  @override
+  Widget build(BuildContext context) {
+    final s = context.watch<Session>();
+    final email = s.user?.email ?? 'your email address';
+    return AppCard(
+      color: AppColors.primarySoft,
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Text('Invited to join a team? Verify your email first', style: TextStyle(fontWeight: FontWeight.w700)),
+        const SizedBox(height: 6),
+        Text(
+          s.verificationSent
+              ? 'We sent a verification link to $email. Open it, then come back here to see and accept your invitation.'
+              : 'Send a verification link to $email and open it. Then you can see and accept your invitation.',
+          style: const TextStyle(color: AppColors.muted),
+        ),
+        const SizedBox(height: 12),
+        Wrap(spacing: 8, runSpacing: 8, children: [
+          FilledButton(onPressed: _busy ? null : _check, child: const Text("I've verified my email")),
+          TextButton(
+            onPressed: _busy ? null : _send,
+            child: Text(s.verificationSent ? 'Resend email' : 'Send verification email'),
+          ),
+        ]),
+      ]),
     );
   }
 }
