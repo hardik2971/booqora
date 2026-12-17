@@ -10,7 +10,7 @@ import '../../widgets/anim.dart';
 import '../../widgets/common.dart';
 import '../../widgets/mobile.dart';
 
-const appVersion = '1.0.3 (4)';
+const appVersion = '1.0.3 (5)';
 
 class _Module {
   final String label;
