@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/format.dart';
 import '../../core/theme.dart';
@@ -358,6 +359,145 @@ class _PlansTab extends StatelessWidget {
 }
 
 // ---------------------------------------------------------------- Workspaces
+DateTime? _dt(Object? v) => DateTime.tryParse('${v ?? ''}')?.toLocal();
+String _gw(Object? g) => switch ('$g') { 'razorpay' => 'Razorpay', 'stripe' => 'Stripe', _ => '—' };
+String _days(int n) => n == 1 ? '1 day left' : '$n days left';
+
+/// The groups the platform owner filters workspaces by, with what each one means.
+const _groups = <(String, String, String, String)>[
+  ('paying', 'Paying', 'Pays for a plan through your gateway. The plan renews automatically every month or year until the owner cancels it.', 'active'),
+  ('free', 'Free plan', 'On your free plan. No payments are taken and the free plan\'s limits apply.', 'active'),
+  ('trial', 'On trial', 'Trying a plan for free. When the trial ends the owner must choose a paid plan, or the workspace moves to the free plan.', 'scheduled'),
+  ('comp', 'Complimentary', 'Full access you gave (or given automatically to workspaces that existed before subscriptions were switched on). No limits, no payments.', 'active'),
+  ('overdue', 'Payment overdue', 'A renewal payment failed. The gateway retries it and the workspace keeps working meanwhile; if every retry fails the plan ends.', 'needs_attention'),
+  ('expired', 'Expired · read-only', 'No plan. Everything is kept and can be viewed, but nothing new can be added until the owner chooses a plan.', 'failed'),
+  ('none', 'No plan record', 'No plan record yet, for example a workspace made while subscriptions were off. It works without limits.', 'inactive'),
+];
+
+/// Why a plan changed, as the server records it.
+String _reason(Object? r) => switch ('${r ?? ''}') {
+      'subscription_ended' => 'The paid plan ended (cancelled, or every renewal payment failed)',
+      'trial_ended' => 'The free trial ended without a paid plan',
+      'trial_already_used' => 'No trial: this owner already had one',
+      'no_trial' => 'No trial is offered',
+      'platform_admin' => 'Changed by you in Platform admin',
+      'existing_workspace' => 'It existed before subscriptions were switched on',
+      '' => '',
+      final s => Fmt.label(s),
+    };
+
+String _statusWord(Object? s) => switch ('${s ?? ''}') {
+      'trialing' => 'Trial',
+      'active' => 'Active',
+      'past_due' => 'Payment overdue',
+      'expired' => 'Expired',
+      'complimentary' => 'Complimentary',
+      '' => 'Created',
+      final v => Fmt.label(v),
+    };
+
+/// One workspace's plan as the platform owner sees it (`adminBilling` on the server).
+class _AdminPlan {
+  final Map<String, dynamic> raw;
+  final BillingState? b;
+  _AdminPlan(Map<String, dynamic>? m)
+      : raw = m ?? const {},
+        b = m == null ? null : BillingState.fromServer(m);
+
+  DateTime? at(String k) => _dt(raw[k]);
+  String? text(String k) {
+    final v = raw[k];
+    return v == null || '$v'.isEmpty ? null : '$v';
+  }
+
+  String get group {
+    final x = b;
+    if (x == null) return 'none';
+    if (x.status == 'past_due') return 'overdue';
+    if (x.complimentary) return 'comp';
+    if (x.trialing) return x.active ? 'trial' : 'expired';
+    if (x.status == 'active') return x.hasSubscription ? 'paying' : 'free';
+    return 'expired';
+  }
+
+  bool get paying => b != null && b!.hasSubscription && const ['active', 'past_due'].contains(b!.status);
+
+  /// An expired workspace has no plan, whatever an older record still says.
+  String get planName => b == null || b!.status == 'expired' ? '' : b!.planName;
+
+  String price(String cur) {
+    final x = b;
+    if (x == null) return '';
+    if (group == 'free') return x.planName.trim().toLowerCase() == 'free' ? '' : 'Free';
+    if (x.amount > 0 && x.interval != null) return planPrice(x.amount, x.currency ?? cur, x.interval!);
+    return '';
+  }
+
+  /// When the current status began; older records only have the time of their last change.
+  (String, DateTime?) get since =>
+      at('statusSince') != null ? ('Since', at('statusSince')) : ('Last changed', at('updatedAt'));
+
+  /// The date that matters most now: renewal, end, trial end or when it lapsed.
+  (String, String)? get keyDate {
+    final x = b;
+    if (x == null) return null;
+    switch (group) {
+      case 'paying':
+        if (x.currentPeriodEnd == null) return null;
+        return (x.cancelAtPeriodEnd ? 'Ends on' : 'Renews on', '${Fmt.date(x.currentPeriodEnd)} · ${_days(x.periodDaysLeft)}');
+      case 'overdue':
+        return ('Renewal was due', Fmt.date(x.currentPeriodEnd));
+      case 'trial':
+        return ('Trial ends', '${Fmt.date(x.trialEndsAt)} · ${_days(x.trialDaysLeft)}');
+      case 'expired':
+        if (x.trialing) return ('Trial ended', Fmt.date(x.trialEndsAt));
+        final (l, d) = since;
+        return (l == 'Since' ? 'Expired on' : l, Fmt.date(d));
+      default:
+        final (l, d) = since;
+        return d == null ? null : (l, Fmt.date(d));
+    }
+  }
+
+  /// A plain sentence: what the workspace has, what happens next.
+  String describe(String cur) {
+    final x = b;
+    if (x == null) return _groups.last.$3;
+    final plan = planName.isEmpty ? 'its plan' : planName;
+    final gw = _gw(x.gateway);
+    final method = text('paymentMethod');
+    switch (group) {
+      case 'paying':
+        if (x.cancelAtPeriodEnd) {
+          return 'The owner cancelled. It keeps $plan until ${Fmt.date(x.currentPeriodEnd)}, then moves to the free plan '
+              '(or becomes read-only if there is none). It will not renew.';
+        }
+        return 'Pays ${price(cur)} for $plan through $gw${method != null ? ' with $method' : ''}. '
+            'Renews automatically on ${Fmt.date(x.currentPeriodEnd)}.';
+      case 'overdue':
+        return 'The renewal payment for $plan failed. $gw retries it; the workspace keeps working meanwhile. If every retry fails, the plan ends.';
+      case 'free':
+        return 'On the free plan ($plan). No payments are taken; the free plan\'s limits apply.';
+      case 'trial':
+        return 'Free trial of $plan until ${Fmt.date(x.trialEndsAt)}. Then the owner must choose a paid plan, or it moves to the free plan.';
+      case 'comp':
+        return text('compReason') == 'existing_workspace'
+            ? 'Complimentary access, given automatically because it existed before subscriptions were switched on. No limits and no payments until you change it.'
+            : 'Complimentary access given by you. No limits and no payments until you change it.';
+      default:
+        if (x.trialing) return 'The free trial of $plan ended on ${Fmt.date(x.trialEndsAt)} and no plan was chosen. It is read-only until the owner chooses a plan.';
+        final why = _reason(text('endedReason'));
+        return 'No active plan${why.isEmpty ? '' : ': ${why[0].toLowerCase()}${why.substring(1)}'}. '
+            'It is read-only: everything is kept, but nothing new can be added until the owner chooses a plan.';
+    }
+  }
+}
+
+String _usage(Map<String, dynamic> u, String key, int limit, String noun) {
+  final n = u[key] is num ? (u[key] as num).toInt() : 0;
+  return '$n / ${limit < 0 ? '∞' : limit} ${noun}s';
+}
+
 class _WorkspacesTab extends StatefulWidget {
   final Map<String, dynamic> data;
   const _WorkspacesTab({required this.data});
@@ -369,6 +509,9 @@ class _WorkspacesTab extends StatefulWidget {
 class _WorkspacesTabState extends State<_WorkspacesTab> {
   late Future<Map<String, dynamic>> _list = PlatformBilling.call('workspaces');
   String _q = '';
+  String _group = 'all';
+
+  String get _cur => (_map(widget.data['config'])['currency'] ?? 'INR').toString();
 
   void _reload() => setState(() => _list = PlatformBilling.call('workspaces'));
 
@@ -417,72 +560,449 @@ class _WorkspacesTabState extends State<_WorkspacesTab> {
         if (snap.hasError) return PageBody(children: [InfoBanner(friendlyError(snap.error!), tone: Tone.danger, actionLabel: 'Try again', onAction: _reload)]);
         if (!snap.hasData) return const PageBody(children: [LoadingView()]);
         final all = (snap.data!['workspaces'] as List? ?? []).map((e) => _map(e)).toList();
+        final plans = {for (final w in all) w['id']: _AdminPlan(w['billing'] is Map ? _map(w['billing']) : null)};
+        final counts = <String, int>{};
+        for (final p in plans.values) {
+          counts[p.group] = (counts[p.group] ?? 0) + 1;
+        }
         final q = _q.toLowerCase();
-        final rows = all.where((w) => q.isEmpty || '${w['name']} ${w['ownerEmail']} ${w['slug']}'.toLowerCase().contains(q)).toList();
+        final rows = all
+            .where((w) => _group == 'all' || plans[w['id']]!.group == _group)
+            .where((w) => q.isEmpty || '${w['name']} ${w['ownerEmail']} ${w['ownerName']} ${w['slug']} ${plans[w['id']]!.planName}'.toLowerCase().contains(q))
+            .toList();
         return PageBody(children: [
-          Row(children: [
-            Expanded(child: SectionTitle('Workspaces (${all.length})', subtitle: 'Every rental business on the platform and its plan')),
-            SearchField(onChanged: (v) => setState(() => _q = v), hint: 'Search name or owner'),
+          LayoutBuilder(
+            builder: (context, c) {
+              final title = SectionTitle('Workspaces (${all.length})',
+                  subtitle: 'Every rental business on the platform: its plan, important dates, how it pays and what it uses. Click a workspace for the full record.');
+              final search = SearchField(onChanged: (v) => setState(() => _q = v), hint: 'Search name, owner or plan');
+              if (c.maxWidth < 720) return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [title, const SizedBox(height: 8), search]);
+              return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Expanded(child: title), const SizedBox(width: 16), search]);
+            },
+          ),
+          const SizedBox(height: 12),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            _chip('all', 'All', all.length),
+            for (final g in _groups)
+              if ((counts[g.$1] ?? 0) > 0 || g.$1 != 'none') _chip(g.$1, g.$2, counts[g.$1] ?? 0),
           ]),
+          const SizedBox(height: 12),
+          _legend(),
+          const SizedBox(height: 16),
           AppCard(
             padding: EdgeInsets.zero,
             child: Column(children: [
-              if (rows.isEmpty) const Padding(padding: EdgeInsets.all(20), child: Text('No workspaces found', style: TextStyle(color: AppColors.muted))),
-              for (var i = 0; i < rows.length; i++) _row(rows[i], i == rows.length - 1),
+              if (rows.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.all(20),
+                  child: Text(_group == 'all' && q.isEmpty ? 'No workspaces yet.' : 'No workspaces match.', style: const TextStyle(color: AppColors.muted)),
+                ),
+              for (var i = 0; i < rows.length; i++) _row(rows[i], plans[rows[i]['id']]!, i == rows.length - 1),
             ]),
           ),
+          const SizedBox(height: 24),
         ]);
       },
     );
   }
 
-  Widget _row(Map<String, dynamic> w, bool last) {
-    final b = w['billing'] is Map ? BillingState.fromServer(Map.from(w['billing'] as Map)) : null;
+  Widget _chip(String key, String label, int n) => ChoiceChip(
+        label: Text('$label · $n'),
+        selected: _group == key,
+        onSelected: (_) => setState(() => _group = key),
+      );
+
+  Widget _legend() => AppCard(
+        padding: EdgeInsets.zero,
+        child: Theme(
+          data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+          child: ExpansionTile(
+            leading: const Icon(Icons.help_outline, color: AppColors.primary),
+            title: const Text('What the statuses and dates mean', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+            childrenPadding: const EdgeInsets.fromLTRB(18, 0, 18, 16),
+            expandedCrossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (final g in _groups)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    SizedBox(width: 170, child: Align(alignment: Alignment.centerLeft, child: StatusPill(g.$4, label: g.$2))),
+                    Expanded(child: Text(g.$3, style: const TextStyle(color: AppColors.inkSoft, fontSize: 13))),
+                  ]),
+                ),
+              const Divider(),
+              const SizedBox(height: 6),
+              for (final (k, v) in const [
+                ('Bought on', 'When the owner first paid for the current subscription.'),
+                ('Renews on', 'The next automatic payment. The plan continues unless the owner cancels before then.'),
+                ('Ends on', 'The owner cancelled: the plan stays until this date and does not renew.'),
+                ('Trial ends', 'The last day of the free trial.'),
+                ('Payment method', 'Card, UPI, netbanking or wallet used for the last payment, as the gateway reports it.'),
+                ('Since / Last changed', 'When the current status began. Records from before this was tracked show when they last changed instead.'),
+              ])
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    SizedBox(width: 170, child: Text(k, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13))),
+                    Expanded(child: Text(v, style: const TextStyle(color: AppColors.inkSoft, fontSize: 13))),
+                  ]),
+                ),
+            ],
+          ),
+        ),
+      );
+
+  Widget _row(Map<String, dynamic> w, _AdminPlan p, bool last) {
+    final b = p.b;
     final u = _map(w['usage']);
-    final paying = b != null && b.hasSubscription && const ['active', 'past_due'].contains(b.status);
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-      decoration: BoxDecoration(border: last ? null : const Border(bottom: BorderSide(color: AppColors.border))),
-      child: Row(children: [
-        Expanded(
-          flex: 3,
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('${w['name']}', style: const TextStyle(fontWeight: FontWeight.w700)),
-            Text('${w['ownerEmail'] ?? ''} · created ${Fmt.date(DateTime.tryParse('${w['createdAt'] ?? ''}')?.toLocal())}',
-                style: const TextStyle(color: AppColors.muted, fontSize: 12)),
-          ]),
+    final paid = _map(w['paid']);
+    final key = p.keyDate;
+    final method = p.text('paymentMethod');
+    final bought = p.at('subscribedAt');
+    final lastPaid = p.at('lastPaymentAt');
+    const muted = TextStyle(color: AppColors.muted, fontSize: 12.5);
+    final groupLabel = _groups.firstWhere((g) => g.$1 == p.group).$2;
+
+    final who = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text('${w['name']}', style: const TextStyle(fontWeight: FontWeight.w700)),
+      if ('${w['ownerName'] ?? ''}'.isNotEmpty) Text('${w['ownerName']}', style: const TextStyle(fontSize: 12.5)),
+      Text('${w['ownerEmail'] ?? ''}', style: muted, overflow: TextOverflow.ellipsis),
+      Text('Joined ${Fmt.date(_dt(w['createdAt']))}', style: muted),
+    ]);
+
+    final plan = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+        StatusPill(_groups.firstWhere((g) => g.$1 == p.group).$4, label: b == null ? groupLabel : b.statusLabel),
+        if (p.planName.isNotEmpty) Text(p.planName, style: const TextStyle(fontWeight: FontWeight.w600)),
+        if (p.price(_cur).isNotEmpty) Text(p.price(_cur), style: const TextStyle(color: AppColors.inkSoft, fontSize: 12.5)),
+      ]),
+      const SizedBox(height: 4),
+      if (key != null) Text('${key.$1}: ${key.$2}', style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+      if (bought != null) Text('Bought on ${Fmt.date(bought)}', style: muted),
+    ]);
+
+    final pay = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Row(children: [
+        Icon(method == null ? Icons.credit_card_off_outlined : Icons.credit_card, size: 15, color: AppColors.muted),
+        const SizedBox(width: 6),
+        Flexible(child: Text(method ?? (p.paying ? 'Method not reported yet' : 'No payment method'), style: const TextStyle(fontSize: 12.5), overflow: TextOverflow.ellipsis)),
+      ]),
+      if (b?.gateway != null) Text('${_gw(b!.gateway)} · ${b.interval == 'year' ? 'yearly' : 'monthly'}', style: muted),
+      if (lastPaid != null)
+        Text('Last paid ${_money(p.raw['lastPaymentAmount'] as num? ?? 0, p.text('lastPaymentCurrency') ?? _cur)} on ${Fmt.date(lastPaid)}', style: muted),
+      if ((paid['count'] as num? ?? 0) > 0)
+        Text('${_count(paid['count'], 'payment')}${(paid['live'] as num? ?? 0) > 0 ? ' · ${_money(paid['live'] as num, '${paid['currency'] ?? _cur}')} received' : ' · test only'}', style: muted),
+    ]);
+
+    final use = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text(_usage(u, 'members', b?.limits.members ?? -1, 'member'), style: const TextStyle(fontSize: 12.5)),
+      Text(_usage(u, 'products', b?.limits.products ?? -1, 'product'), style: const TextStyle(fontSize: 12.5)),
+    ]);
+
+    final menu = PopupMenuButton<String>(
+      tooltip: 'Change plan access',
+      onSelected: (m) => m == 'details' ? _details(w) : _set(w, m),
+      itemBuilder: (_) => [
+        const PopupMenuItem(value: 'details', child: Text('View full details')),
+        const PopupMenuDivider(),
+        PopupMenuItem(value: 'complimentary', enabled: !p.paying, child: const Text('Give complimentary access')),
+        PopupMenuItem(value: 'trial', enabled: !p.paying, child: const Text('Start or extend a trial')),
+        PopupMenuItem(value: 'end', enabled: !p.paying && b != null, child: const Text('End access (free plan or read-only)')),
+      ],
+    );
+
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: () => _details(w),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+          decoration: BoxDecoration(border: last ? null : const Border(bottom: BorderSide(color: AppColors.border))),
+          child: LayoutBuilder(builder: (context, c) {
+            if (c.maxWidth < 760) {
+              return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    who, const SizedBox(height: 8), plan, const SizedBox(height: 8), pay, const SizedBox(height: 8), use,
+                  ]),
+                ),
+                menu,
+              ]);
+            }
+            return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Expanded(flex: 4, child: who),
+              const SizedBox(width: 12),
+              Expanded(flex: 5, child: plan),
+              const SizedBox(width: 12),
+              Expanded(flex: 4, child: pay),
+              const SizedBox(width: 12),
+              Expanded(flex: 3, child: use),
+              menu,
+            ]);
+          }),
         ),
-        Expanded(
-          flex: 3,
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Row(children: [
-              StatusPill(b?.pill ?? 'inactive', label: b == null ? 'No plan' : b.statusLabel),
-              const SizedBox(width: 8),
-              Flexible(child: Text(b?.planName ?? '', overflow: TextOverflow.ellipsis)),
-            ]),
-            if (b != null)
-              Text(
-                [
-                  if (b.trialing && b.trialEndsAt != null) 'trial until ${Fmt.date(b.trialEndsAt!)}',
-                  if (paying) '${b.gateway == 'razorpay' ? 'Razorpay' : 'Stripe'} · ${b.interval == 'year' ? 'yearly' : 'monthly'}',
-                  '${_count(u['members'], 'member')} · ${_count(u['products'], 'product')}',
-                ].join(' · '),
-                style: const TextStyle(color: AppColors.muted, fontSize: 12),
+      ),
+    );
+  }
+
+  Future<void> _details(Map<String, dynamic> w) async {
+    final changed = await showDialog<bool>(context: context, builder: (_) => _WorkspaceDetails(workspace: w, cur: _cur, plans: _plans(widget.data), onAction: (m) => _set(w, m)));
+    if (changed == true) _reload();
+  }
+}
+
+/// The full record of one workspace: plan and dates, payments, usage and plan history.
+class _WorkspaceDetails extends StatefulWidget {
+  final Map<String, dynamic> workspace;
+  final String cur;
+  final List<Plan> plans;
+  final Future<void> Function(String mode) onAction;
+  const _WorkspaceDetails({required this.workspace, required this.cur, required this.plans, required this.onAction});
+
+  @override
+  State<_WorkspaceDetails> createState() => _WorkspaceDetailsState();
+}
+
+class _WorkspaceDetailsState extends State<_WorkspaceDetails> {
+  late final Future<Map<String, dynamic>> _data = PlatformBilling.call('workspace', {'workspaceId': widget.workspace['id']});
+
+  @override
+  Widget build(BuildContext context) {
+    final size = MediaQuery.sizeOf(context);
+    return Dialog(
+      insetPadding: const EdgeInsets.all(20),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: 820, maxHeight: size.height * 0.9),
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(24, 18, 12, 8),
+            child: Row(children: [
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('${widget.workspace['name']}', style: Theme.of(context).textTheme.titleLarge),
+                  const Text('Workspace record for the platform owner', style: TextStyle(color: AppColors.muted, fontSize: 12.5)),
+                ]),
               ),
+              IconButton(tooltip: 'Close', onPressed: () => Navigator.pop(context), icon: const Icon(Icons.close)),
+            ]),
+          ),
+          const Divider(height: 1),
+          Flexible(
+            child: FutureBuilder<Map<String, dynamic>>(
+              future: _data,
+              builder: (context, snap) {
+                if (snap.hasError) return Padding(padding: const EdgeInsets.all(24), child: InfoBanner(friendlyError(snap.error!), tone: Tone.danger));
+                if (!snap.hasData) return const Padding(padding: EdgeInsets.all(24), child: LoadingView(rows: 4));
+                return SingleChildScrollView(padding: const EdgeInsets.fromLTRB(24, 16, 24, 24), child: _body(snap.data!));
+              },
+            ),
+          ),
+        ]),
+      ),
+    );
+  }
+
+  Widget _body(Map<String, dynamic> d) {
+    final ws = _map(d['workspace']);
+    final owner = _map(ws['owner']);
+    final p = _AdminPlan(d['billing'] is Map ? _map(d['billing']) : null);
+    final b = p.b;
+    final u = _map(d['usage']);
+    final paid = _map(d['paid']);
+    final invoices = (d['invoices'] as List? ?? []).map(_map).toList();
+    final history = (d['history'] as List? ?? []).map(_map).toList();
+    final cur = '${paid['currency'] ?? b?.currency ?? widget.cur}';
+    final group = _groups.firstWhere((g) => g.$1 == p.group);
+    final pending = b?.pendingPlanId == null ? null : widget.plans.where((x) => x.id == b!.pendingPlanId).map((x) => x.name).firstOrNull;
+    final (sinceLabel, since) = p.since;
+    final periodStart = p.at('currentPeriodStart');
+
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      // Status at a glance.
+      Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(color: AppColors.bg, borderRadius: BorderRadius.circular(12)),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Wrap(spacing: 10, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+            StatusPill(group.$4, label: b == null ? group.$2 : b.statusLabel),
+            if (p.planName.isNotEmpty) Text(p.planName, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+            if (p.price(widget.cur).isNotEmpty) Text(p.price(widget.cur), style: const TextStyle(color: AppColors.inkSoft)),
+          ]),
+          const SizedBox(height: 8),
+          Text(p.describe(widget.cur), style: const TextStyle(color: AppColors.inkSoft, height: 1.4)),
+        ]),
+      ),
+      const SizedBox(height: 8),
+      Wrap(spacing: 8, runSpacing: 8, children: [
+        OutlinedButton(onPressed: p.paying ? null : () => _act('complimentary'), child: const Text('Give complimentary access')),
+        OutlinedButton(onPressed: p.paying ? null : () => _act('trial'), child: const Text('Start or extend a trial')),
+        OutlinedButton(onPressed: p.paying || b == null ? null : () => _act('end'), child: const Text('End access')),
+      ]),
+      if (p.paying)
+        const Padding(
+          padding: EdgeInsets.only(top: 6),
+          child: Text('These are off while the workspace pays for a plan: only the owner can cancel a paid subscription.', style: TextStyle(color: AppColors.muted, fontSize: 12)),
+        ),
+      const SizedBox(height: 20),
+      _section('Workspace', [
+        _Fact('Name', '${ws['name'] ?? ''}'),
+        _Fact('Owner', [if ('${owner['name'] ?? ''}'.isNotEmpty) owner['name'], owner['email'] ?? '—'].join(' · ')),
+        _Fact('Store address', '${ws['slug'] ?? ''}'.isEmpty ? '—' : '/${ws['slug']}'),
+        _Fact('Joined', Fmt.dateTime(_dt(ws['createdAt']))),
+        _Fact('Workspace ID', '${ws['id']}', mono: true),
+      ]),
+      _section('Plan and dates', [
+        _Fact('Status', b == null ? group.$2 : b.statusLabel, hint: group.$3),
+        _Fact(sinceLabel, Fmt.dateTime(since), hint: sinceLabel == 'Since' ? 'When the current status began.' : 'This record is older than status tracking; this is when it last changed.'),
+        _Fact('Plan', p.planName.isEmpty ? '—' : p.planName),
+        if (p.at('planSince') != null) _Fact('On this plan since', Fmt.dateTime(p.at('planSince'))),
+        _Fact('Price', p.price(widget.cur).isEmpty ? '—' : p.price(widget.cur)),
+        if (b?.interval != null) _Fact('Billing cycle', b!.interval == 'year' ? 'Yearly' : 'Monthly'),
+        if (p.at('subscribedAt') != null) _Fact('Bought on', Fmt.dateTime(p.at('subscribedAt')), hint: 'When the owner first paid for this subscription.'),
+        if (b?.trialEndsAt != null) _Fact(b!.active && b.trialing ? 'Trial ends' : 'Trial ended', '${Fmt.date(b.trialEndsAt)}${b.trialing && b.active ? ' · ${_days(b.trialDaysLeft)}' : ''}'),
+        if (b?.currentPeriodEnd != null) ...[
+          _Fact('Current period', '${periodStart == null ? '' : '${Fmt.date(periodStart)} – '}${Fmt.date(b!.currentPeriodEnd)}', hint: 'The time already paid for.'),
+          _Fact(b.cancelAtPeriodEnd ? 'Ends on (expiry)' : 'Renews on (next payment)', '${Fmt.date(b.currentPeriodEnd)} · ${_days(b.periodDaysLeft)}',
+              hint: b.cancelAtPeriodEnd ? 'Cancelled: the plan stays until this date and does not renew.' : 'The gateway charges the saved payment method automatically.'),
+        ],
+        if (pending != null) _Fact('Scheduled change', 'Moves to $pending at the end of the current period'),
+        if (p.text('endedReason') != null && p.group == 'expired') _Fact('Why it ended', _reason(p.text('endedReason'))),
+        if (p.text('compReason') != null && p.group == 'comp') _Fact('Why complimentary', _reason(p.text('compReason'))),
+      ]),
+      _section('Payment', [
+        _Fact('Gateway', b?.gateway == null ? 'None' : _gw(b!.gateway), hint: b?.gateway == null ? 'No paid subscription.' : 'Plan fees go to your ${_gw(b!.gateway)} account.'),
+        _Fact('Payment method', p.text('paymentMethod') ?? '—', hint: p.text('paymentMethod') == null && p.paying ? 'Shown after the next payment the gateway reports.' : null),
+        if (p.at('lastPaymentAt') != null)
+          _Fact('Last payment', '${_money(p.raw['lastPaymentAmount'] as num? ?? 0, p.text('lastPaymentCurrency') ?? cur)} on ${Fmt.dateTime(p.at('lastPaymentAt'))}'),
+        _Fact('Total received', _money(paid['live'] as num? ?? 0, cur), hint: 'Live payments only.'),
+        if ((paid['test'] as num? ?? 0) > 0) _Fact('Test payments', _money(paid['test'] as num, cur), hint: 'Made with test keys: no real money moved.'),
+        if (paid['mode'] != null) _Fact('Gateway mode', paid['mode'] == 'live' ? 'Live' : 'Test'),
+        if (p.text('subscriptionId') != null) _Fact('Subscription ID', p.text('subscriptionId')!, mono: true, hint: 'Search this in your gateway dashboard.'),
+        if (p.text('customerId') != null) _Fact('Customer ID', p.text('customerId')!, mono: true),
+      ]),
+      _section('Usage and features', [
+        _Fact('Team members', _usage(u, 'members', b?.limits.members ?? -1, 'member').replaceAll(' members', ''), hint: '∞ means no limit.'),
+        _Fact('Products', _usage(u, 'products', b?.limits.products ?? -1, 'product').replaceAll(' products', '')),
+        _Fact('Online store bookings', b == null || b.onlineStore ? 'Included' : 'Not in this plan'),
+        _Fact('Online payments', b == null || b.onlinePayments ? 'Included' : 'Not in this plan'),
+        _Fact('Can add and edit', b == null || b.active ? 'Yes' : 'No: read-only until a plan is chosen'),
+      ]),
+      const SizedBox(height: 4),
+      const MiniHeading('Payments'),
+      const SizedBox(height: 8),
+      if (invoices.isEmpty)
+        const Text('No payments yet.', style: TextStyle(color: AppColors.muted))
+      else
+        for (final i in invoices) _invoice(i),
+      const SizedBox(height: 20),
+      const MiniHeading('Plan history'),
+      const SizedBox(height: 4),
+      const Text('Every change of status or plan, newest first.', style: TextStyle(color: AppColors.muted, fontSize: 12)),
+      const SizedBox(height: 8),
+      if (history.isEmpty)
+        const Text('No changes recorded yet. Changes are recorded from now on.', style: TextStyle(color: AppColors.muted))
+      else
+        for (final h in history) _history(h),
+    ]);
+  }
+
+  Future<void> _act(String mode) async {
+    Navigator.pop(context, false);
+    await widget.onAction(mode);
+  }
+
+  Widget _section(String title, List<Widget> facts) => Padding(
+        padding: const EdgeInsets.only(bottom: 20),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          MiniHeading(title),
+          const SizedBox(height: 6),
+          AppCard(padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8), child: Column(children: facts)),
+        ]),
+      );
+
+  Widget _invoice(Map<String, dynamic> i) {
+    final ok = i['status'] == 'paid';
+    final url = '${i['url'] ?? ''}';
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(border: Border.all(color: AppColors.border), borderRadius: BorderRadius.circular(10)),
+      child: Row(children: [
+        Icon(ok ? Icons.check_circle_outline : Icons.error_outline, color: ok ? AppColors.primary : AppColors.danger, size: 20),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+              Text(_money(i['amount'] as num? ?? 0, '${i['currency'] ?? widget.cur}'), style: const TextStyle(fontWeight: FontWeight.w700)),
+              StatusPill(ok ? 'active' : 'failed', label: Fmt.label('${i['status'] ?? ''}'), dot: false),
+              if (i['mode'] == 'test') const StatusPill('inactive', label: 'Test', dot: false),
+            ]),
+            Text(
+              [
+                Fmt.dateTime(_dt(i['paidAt']) ?? _dt(i['createdAt'])),
+                _gw(i['gateway']),
+                if (i['method'] != null) '${i['method']}',
+                if ('${i['number'] ?? ''}'.isNotEmpty) 'No. ${i['number']}',
+              ].join(' · '),
+              style: const TextStyle(color: AppColors.muted, fontSize: 12.5),
+            ),
           ]),
         ),
-        PopupMenuButton<String>(
-          tooltip: 'Change plan access',
-          onSelected: (m) => _set(w, m),
-          itemBuilder: (_) => [
-            PopupMenuItem(value: 'complimentary', enabled: !paying, child: const Text('Give complimentary access')),
-            PopupMenuItem(value: 'trial', enabled: !paying, child: const Text('Start or extend a trial')),
-            PopupMenuItem(value: 'end', enabled: !paying && b != null, child: const Text('End access (free plan or read-only)')),
-          ],
+        if (url.startsWith('http'))
+          IconButton(tooltip: 'Open invoice', onPressed: () => launchUrl(Uri.parse(url), webOnlyWindowName: '_blank'), icon: const Icon(Icons.open_in_new, size: 18)),
+      ]),
+    );
+  }
+
+  Widget _history(Map<String, dynamic> h) {
+    final from = h['previousStatus'] == null ? null : '${_statusWord(h['previousStatus'])}${'${h['previousPlanName'] ?? ''}'.isNotEmpty && h['previousStatus'] != 'expired' ? ' (${h['previousPlanName']})' : ''}';
+    final to = '${_statusWord(h['status'])}${'${h['planName'] ?? ''}'.isNotEmpty && h['status'] != 'expired' ? ' (${h['planName']})' : ''}';
+    final why = _reason(h['reason']);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Padding(padding: EdgeInsets.only(top: 5), child: Icon(Icons.circle, size: 8, color: AppColors.primary)),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(from == null ? to : '$from → $to', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
+            Text(
+              [
+                Fmt.dateTime(_dt(h['at'])),
+                if (h['gateway'] != null) '${_gw(h['gateway'])} · ${h['interval'] == 'year' ? 'yearly' : 'monthly'}',
+                if (why.isNotEmpty) why,
+              ].join(' · '),
+              style: const TextStyle(color: AppColors.muted, fontSize: 12.5),
+            ),
+          ]),
         ),
       ]),
     );
   }
+}
+
+/// One labelled value in the details, with an optional line explaining it.
+class _Fact extends StatelessWidget {
+  final String label;
+  final String value;
+  final String? hint;
+  final bool mono;
+  const _Fact(this.label, this.value, {this.hint, this.mono = false});
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 7),
+        child: LayoutBuilder(builder: (context, c) {
+          final l = Text(label, style: const TextStyle(color: AppColors.muted, fontSize: 13));
+          final v = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            SelectableText(value.isEmpty ? '—' : value,
+                style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5, fontFamily: mono ? 'monospace' : null)),
+            if (hint != null) Text(hint!, style: const TextStyle(color: AppColors.muted, fontSize: 12)),
+          ]);
+          if (c.maxWidth < 440) return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [l, const SizedBox(height: 2), v]);
+          return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [SizedBox(width: 180, child: l), Expanded(child: v)]);
+        }),
+      );
 }
 
 // ---------------------------------------------------------------- Billing settings

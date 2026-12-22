@@ -201,6 +201,14 @@ test('Stripe: checkout → payment → webhook activates the plan and records th
   assert.equal(s.invoices.length, 1);
   assert.equal(s.invoices[0].amount, 999);
   assert.equal(s.invoices[0].status, 'paid');
+  // How it was paid, and when the plan started (dated by the history trigger).
+  const after = await waitFor(async () => {
+    const x = await billingOf('shop1');
+    return x.subscribedAt && x.statusSince && x.paymentMethod ? x : null;
+  }, 'plan dates and payment method');
+  assert.equal(after.paymentMethod, 'Visa •••• 4242');
+  assert.equal(after.lastPaymentAmount, 999);
+  assert.ok(after.currentPeriodStart, 'current period start');
 });
 
 test('Stripe: choosing the plan you already pay for is refused', async () => {
@@ -304,6 +312,7 @@ test('without a free plan, a lapsed trial becomes expired (read-only)', async ()
   await adb.doc('billing/shop3').update({ trialEndsAt: AdminTs.fromMillis(Date.now() - 1000) });
   await admin.call('platformBilling', { action: 'runDaily' });
   assert.equal((await billingOf('shop3')).status, 'expired');
+  assert.equal((await billingOf('shop3')).planName, '', 'an expired workspace keeps no plan name');
   const s = await o3.call('billing', { workspaceId: 'shop3' });
   assert.equal(s.billing.active, false);
   await assert.rejects(addProduct(o3, 'shop3', 'x'), /permission/i);
@@ -346,6 +355,27 @@ test('Razorpay: checkout → in-page payment → verified signature activates th
   assert.equal(s.billing.status, 'active');
   assert.equal(s.billing.gateway, 'razorpay');
   assert.equal(s.invoices.length, 1);
+  const b = await waitFor(async () => {
+    const x = await billingOf(rzWorkspace);
+    return x.paymentMethod ? x : null;
+  }, 'razorpay payment method');
+  assert.equal(b.paymentMethod, 'Visa •••• 4366');
+});
+
+test('the platform owner sees one workspace in full: dates, payments with method, and plan history', async () => {
+  const r = await admin.call('platformBilling', { action: 'workspace', workspaceId: 'shop1' });
+  assert.equal(r.workspace.owner.email, 'owner@shop.test');
+  assert.ok(r.billing.statusSince && r.billing.planSince && r.billing.subscribedAt);
+
+  assert.ok(r.invoices.length >= 1);
+  assert.equal(r.invoices.find((i) => i.status === 'paid').method, 'Visa •••• 4242');
+  assert.ok(r.paid.test > 0 && r.paid.live === 0, 'test payments are kept apart from live ones');
+  const statuses = r.history.map((h) => h.status);
+  assert.ok(statuses.includes('trialing') && statuses.includes('active'), `history: ${statuses}`);
+  const list = await admin.call('platformBilling', { action: 'workspaces' });
+  const row = list.workspaces.find((w) => w.id === 'shop1');
+  assert.ok(row.billing.paymentMethod && row.paid.count >= 1);
+  await rejects(owner.call('platformBilling', { action: 'workspace', workspaceId: 'shop1' }), 'permission-denied');
 });
 
 test('Razorpay: a plan change starts a new subscription and cancels the old one once paid', async () => {

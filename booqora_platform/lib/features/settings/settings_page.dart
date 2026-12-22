@@ -45,11 +45,14 @@ const _entries = [
   _NavEntry('account', 'Account', Icons.manage_accounts_outlined),
 ];
 
-/// Plan & billing is shown only when the workspace has a plan (subscriptions switched on).
+/// Plan & billing is shown only when the workspace has a plan (subscriptions switched on), and
+/// never to the platform owner, who runs the plans in Platform admin instead of buying one.
 /// The open page is always listed (the narrow menu needs its value among the items).
+bool get _billingHidden => Session.instance.platformAdmin;
+
 List<_NavEntry> _visibleFor(String current) => [
       for (final e in _entries)
-        if (e.key != 'billing' || Session.instance.billing != null || current == 'billing') e,
+        if (e.key != 'billing' || (!_billingHidden && (Session.instance.billing != null || current == 'billing'))) e,
     ];
 
 class SettingsPage extends StatelessWidget {
@@ -74,9 +77,11 @@ class SettingsPage extends StatelessWidget {
       };
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ListenableBuilder(listenable: Session.instance, builder: (context, _) => _build(context));
+
+  Widget _build(BuildContext context) {
     // The billing page stays reachable while the plan loads (and when returning from checkout).
-    final key = _entries.any((e) => e.key == section) ? section : 'general';
+    final key = _entries.any((e) => e.key == section) && !(section == 'billing' && _billingHidden) ? section : 'general';
     final w = MediaQuery.sizeOf(context).width;
     final wide = w >= 1100;
     final content = KeyedSubtree(key: ValueKey(key), child: _content(key));

@@ -69,10 +69,11 @@ test('gateway keys, invoices, webhook ledger and trial records are server-only',
   await seed((db) => Promise.all([
     setDoc(doc(db, 'platformSecrets/billing'), { stripe: { secretKey: 'sk_test_x' } }),
     setDoc(doc(db, 'billingInvoices/i1'), { workspaceId: W }),
+    setDoc(doc(db, 'billingHistory/h1'), { workspaceId: W }),
     setDoc(doc(db, 'billingEvents/e1'), { type: 'x' }),
   ]));
   const admin = ctx('boss', { platformAdmin: true });
-  for (const p of ['platformSecrets/billing', 'billingInvoices/i1', 'billingEvents/e1', 'platformSecrets/trials_owner1']) {
+  for (const p of ['platformSecrets/billing', 'billingInvoices/i1', 'billingHistory/h1', 'billingEvents/e1', 'platformSecrets/trials_owner1']) {
     await assertFails(getDoc(doc(admin, p)));
     await assertFails(setDoc(doc(admin, p), { x: 1 }));
   }

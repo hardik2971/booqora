@@ -28,7 +28,7 @@ function parseForm(body) {
 }
 
 export function createFakeGateway({ port = 4950, functionsBase }) {
-  const s = { products: {}, prices: {}, customers: {}, sessions: {}, subs: {}, invoices: {}, rzPlans: {}, rzSubs: {}, rzInvoices: {}, calls: [] };
+  const s = { products: {}, prices: {}, customers: {}, sessions: {}, subs: {}, invoices: {}, rzPlans: {}, rzSubs: {}, rzInvoices: {}, charges: {}, rzPayments: {}, calls: [] };
 
   // ---------------- Stripe helpers
   function stripeSub(sub) {
@@ -36,7 +36,7 @@ export function createFakeGateway({ port = 4950, functionsBase }) {
     return {
       id: sub.id, object: 'subscription', status: sub.status, customer: sub.customer, metadata: sub.metadata,
       cancel_at_period_end: sub.cancel_at_period_end, cancel_at: null,
-      items: { data: [{ id: sub.itemId, price: { id: price.id, unit_amount: price.unit_amount, currency: price.currency, recurring: { interval: price.interval }, metadata: price.metadata }, current_period_end: sub.current_period_end }] },
+      items: { data: [{ id: sub.itemId, price: { id: price.id, unit_amount: price.unit_amount, currency: price.currency, recurring: { interval: price.interval }, metadata: price.metadata }, current_period_start: sub.current_period_start, current_period_end: sub.current_period_end }] },
     };
   }
   function stripeInvoice(subId, status = 'paid') {
@@ -47,6 +47,10 @@ export function createFakeGateway({ port = 4950, functionsBase }) {
       amount_paid: status === 'paid' ? price.unit_amount : 0, amount_due: price.unit_amount, created: now(),
       status_transitions: { paid_at: status === 'paid' ? now() : null }, hosted_invoice_url: `https://fake.stripe/invoice/${seq}`,
     };
+    if (status === 'paid') {
+      inv.charge = id('ch');
+      s.charges[inv.charge] = { id: inv.charge, object: 'charge', payment_method_details: { type: 'card', card: { brand: 'visa', last4: '4242' } } };
+    }
     s.invoices[inv.id] = inv;
     return inv;
   }
@@ -62,7 +66,9 @@ export function createFakeGateway({ port = 4950, functionsBase }) {
   function rzInvoice(subId, status = 'paid') {
     const sub = s.rzSubs[subId];
     const plan = s.rzPlans[sub.plan_id];
-    const inv = { id: id('inv'), subscription_id: subId, status, amount: plan.item.amount, amount_paid: status === 'paid' ? plan.item.amount : 0, currency: plan.item.currency, paid_at: status === 'paid' ? now() : null, created_at: now(), receipt: `R-${seq}`, short_url: `https://fake.rzp/i/${seq}` };
+    const payment_id = status === 'paid' ? id('pay') : null;
+    if (payment_id) s.rzPayments[payment_id] = { id: payment_id, entity: 'payment', method: 'card', card: { network: 'Visa', last4: '4366' } };
+    const inv = { id: id('inv'), subscription_id: subId, payment_id, status, amount: plan.item.amount, amount_paid: status === 'paid' ? plan.item.amount : 0, currency: plan.item.currency, paid_at: status === 'paid' ? now() : null, created_at: now(), receipt: `R-${seq}`, short_url: `https://fake.rzp/i/${seq}` };
     s.rzInvoices[inv.id] = inv;
     return inv;
   }
@@ -80,7 +86,7 @@ export function createFakeGateway({ port = 4950, functionsBase }) {
     async stripePay(csId, { webhook = true } = {}) {
       const cs = s.sessions[csId];
       const subId = id('sub');
-      s.subs[subId] = { id: subId, status: 'active', customer: cs.customer, price: cs.price, itemId: id('si'), metadata: cs.subscription_metadata, cancel_at_period_end: false, current_period_end: now() + 30 * 86400 };
+      s.subs[subId] = { id: subId, status: 'active', customer: cs.customer, price: cs.price, itemId: id('si'), metadata: cs.subscription_metadata, cancel_at_period_end: false, current_period_start: now(), current_period_end: now() + 30 * 86400 };
       cs.subscription = subId;
       cs.status = 'complete';
       stripeInvoice(subId);
@@ -93,6 +99,7 @@ export function createFakeGateway({ port = 4950, functionsBase }) {
       return webhook ? stripeWebhook(status === 'canceled' ? 'customer.subscription.deleted' : 'customer.subscription.updated', stripeSub(s.subs[subId])) : null;
     },
     async stripeRenew(subId) {
+      s.subs[subId].current_period_start = s.subs[subId].current_period_end;
       s.subs[subId].current_period_end += 30 * 86400;
       const inv = stripeInvoice(subId);
       return stripeWebhook('invoice.paid', inv);
@@ -172,6 +179,7 @@ export function createFakeGateway({ port = 4950, functionsBase }) {
           }
           return send(200, stripeSub(sub));
         }
+        if (p[0] === 'charges' && p[1]) return s.charges[p[1]] ? send(200, s.charges[p[1]]) : send(404, { error: { message: 'No such charge' } });
         if (p[0] === 'invoices') {
           const subId = url.searchParams.get('subscription');
           return send(200, { data: Object.values(s.invoices).filter((i) => i.subscription === subId).reverse() });
@@ -219,6 +227,7 @@ export function createFakeGateway({ port = 4950, functionsBase }) {
           }
           return send(200, sub);
         }
+        if (p[0] === 'payments' && p[1]) return s.rzPayments[p[1]] ? send(200, s.rzPayments[p[1]]) : send(400, { error: { description: 'The id provided does not exist' } });
         if (p[0] === 'invoices') {
           const subId = url.searchParams.get('subscription_id');
           return send(200, { items: Object.values(s.rzInvoices).filter((i) => i.subscription_id === subId).reverse() });

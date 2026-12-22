@@ -181,6 +181,19 @@ async function typeInto(page, field, value) {
 }
 
 let failN = 0;
+/** Click the smallest semantics node showing this text (Flutter rows have no named role). */
+async function clickText(page, t) {
+  await text(page, t);
+  const box = await page.evaluate((needle) => {
+    const host = document.querySelector('flt-semantics-host') || document.body;
+    const hits = [...host.querySelectorAll('*')].filter((e) => (e.getAttribute('aria-label') || '').includes(needle) || (!e.childElementCount && (e.textContent || '').includes(needle)));
+    const r = hits.map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0 && r.height > 0).sort((x, y) => x.width * x.height - y.width * y.height)[0];
+    return r ? { x: r.left + Math.min(r.width / 2, 40), y: r.top + r.height / 2 } : null;
+  }, t);
+  assert.ok(box, `nothing to click for "${t}"`);
+  await page.mouse.click(box.x, box.y);
+}
+
 async function text(page, t, timeout = 30000) {
   try {
     // Flutter puts text either in a node's content or in its aria-label.
@@ -340,11 +353,27 @@ test('platform admin: income, plans, workspaces and billing settings', async () 
   await open(page, '/platform/workspaces');
   await text(page, 'Lensly Rentals');
   await text(page, 'owner@ui.test');
+  await text(page, 'Renews on:');
+  await text(page, 'Trial ends:');
+  await text(page, 'What the statuses and dates mean');
   await shot(page, '10-admin-workspaces');
+  // One workspace in full: plan and dates, payment, usage and history.
+  await clickText(page, 'Steady Rentals');
+  await text(page, 'PLAN AND DATES');
+  await text(page, 'Renews on (next payment)');
+  await text(page, 'USAGE AND FEATURES');
+  await text(page, 'PLAN HISTORY');
+  await shot(page, '10b-admin-workspace-details');
+  await page.keyboard.press('Escape');
   await open(page, '/platform/settings');
   await text(page, 'Payment gateway for plan fees');
   await text(page, 'webhook set');
   await shot(page, '11-admin-settings');
+  // The platform owner runs the plans; their own Settings has no Plan & billing.
+  await open(page, '/settings/billing');
+  await text(page, 'Rental period');
+  await page.waitForTimeout(1500);
+  assert.equal(await page.getByText('Plan & billing').count(), 0, 'no Plan & billing for the platform owner');
   // A normal owner does not get the admin area.
   await page.context().close();
   const owner = await newPage('owner-noadmin');

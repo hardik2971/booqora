@@ -146,7 +146,7 @@ class _ProfilePageState extends State<ProfilePage> {
   Future<void> _sendVerification() async {
     setState(() => _verifyBusy = true);
     try {
-      await user?.sendEmailVerification();
+      await Session.instance.sendVerification();
       if (mounted) toast(context, 'Verification email sent to ${user?.email}');
     } catch (e) {
       if (mounted) toast(context, friendlyError(e), error: true);

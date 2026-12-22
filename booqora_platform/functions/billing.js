@@ -16,7 +16,7 @@
 // from the command line (scripts/set-platform-admin.mjs). No account gets it automatically.
 import './options.js';
 import { onCall, onRequest, HttpsError } from 'firebase-functions/v2/https';
-import { onDocumentCreated } from 'firebase-functions/v2/firestore';
+import { onDocumentCreated, onDocumentWritten } from 'firebase-functions/v2/firestore';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { logger } from 'firebase-functions/v2';
 import { getFirestore, FieldValue, Timestamp } from 'firebase-admin/firestore';
@@ -226,6 +226,7 @@ function normalizeStripe(sub) {
     workspaceId: sub.metadata?.workspaceId || '',
     planId: sub.metadata?.planId || price.metadata?.planId || '',
     interval: price.recurring?.interval || price.interval || sub.metadata?.interval || 'month',
+    periodStart: tsFromUnix(sub.current_period_start ?? item.current_period_start),
     periodEnd: tsFromUnix(sub.current_period_end ?? item.current_period_end),
     cancelAtPeriodEnd: sub.cancel_at_period_end === true || !!sub.cancel_at,
     customerId: typeof sub.customer === 'string' ? sub.customer : sub.customer?.id || null,
@@ -244,6 +245,7 @@ function normalizeRazorpay(sub, plan) {
     workspaceId: sub.notes?.workspaceId || '',
     planId: sub.notes?.planId || '',
     interval: sub.notes?.interval === 'year' ? 'year' : 'month',
+    periodStart: tsFromUnix(sub.current_start),
     periodEnd: tsFromUnix(sub.current_end),
     cancelAtPeriodEnd: null, // Razorpay does not report it; kept from our own cancel call
     customerId: sub.customer_id || null,
@@ -265,13 +267,13 @@ async function fallbackState(cfg, reason, preferPlanId = null) {
   const chosen = preferPlanId ? await loadPlan(preferPlanId) : null;
   const free = chosen && chosen.active !== false && isFreePlan(chosen) ? chosen : await loadPlan(cfg.fallbackPlanId);
   const base = {
-    gateway: null, subscriptionId: null, pendingSubscriptionId: null, interval: null, currentPeriodEnd: null,
+    gateway: null, subscriptionId: null, pendingSubscriptionId: null, interval: null, currentPeriodEnd: null, currentPeriodStart: null,
     cancelAtPeriodEnd: false, amount: 0, pendingPlanId: null, endedReason: reason, updatedAt: FieldValue.serverTimestamp(),
   };
   if (free && free.active !== false && isFreePlan(free)) {
     return { ...base, status: 'active', planId: free.id, planName: free.name, limits: limitsOf(free), features: featuresOf(free) };
   }
-  return { ...base, status: 'expired' };
+  return { ...base, status: 'expired', planId: null, planName: '' };
 }
 
 /**
@@ -309,6 +311,7 @@ async function applySubscription(wid, sub, keys) {
       limits: limitsOf(plan), features: featuresOf(plan),
       gateway: sub.gateway, subscriptionId: sub.id, pendingSubscriptionId: null,
       customerId: sub.customerId || b.customerId || null,
+      currentPeriodStart: sub.periodStart || (isCurrent ? b.currentPeriodStart : null) || null,
       currentPeriodEnd: sub.periodEnd || b.currentPeriodEnd || null,
       cancelAtPeriodEnd: sub.cancelAtPeriodEnd ?? (isCurrent ? b.cancelAtPeriodEnd === true : false),
       amount: sub.amount ?? planPrice(plan, sub.interval), currency: sub.currency || plan.currency || cfg.currency,
@@ -339,6 +342,7 @@ async function syncInvoices(wid, sub, k) {
     const list = await stripeApi(k, 'GET', '/invoices', { subscription: sub.id, limit: 24 });
     for (const inv of list.data || []) {
       rows.push({
+        raw: inv,
         id: `stripe_${inv.id}`, invoiceId: inv.id, number: inv.number || '', status: inv.status === 'paid' ? 'paid' : inv.status || 'open',
         amount: fromMinor(inv.status === 'paid' ? inv.amount_paid : inv.amount_due, inv.currency), currency: String(inv.currency || '').toUpperCase(),
         paidAt: tsFromUnix(inv.status_transitions?.paid_at), createdAt: tsFromUnix(inv.created), url: inv.hosted_invoice_url || null,
@@ -348,6 +352,7 @@ async function syncInvoices(wid, sub, k) {
     const list = await razorpayApi(k, 'GET', `/invoices?subscription_id=${encodeURIComponent(sub.id)}&count=24`);
     for (const inv of list.items || []) {
       rows.push({
+        raw: inv,
         id: `razorpay_${inv.id}`, invoiceId: inv.id, number: inv.receipt || inv.id, status: inv.status === 'paid' ? 'paid' : inv.status || 'issued',
         amount: fromMinor(inv.status === 'paid' ? inv.amount_paid : inv.amount, inv.currency), currency: String(inv.currency || '').toUpperCase(),
         paidAt: tsFromUnix(inv.paid_at), createdAt: tsFromUnix(inv.created_at), url: inv.short_url || null,
@@ -355,16 +360,87 @@ async function syncInvoices(wid, sub, k) {
     }
   }
   if (!rows.length) return;
+  // Payment method of each paid invoice, looked up once (best effort: never blocks the sync).
+  const known = await db().getAll(...rows.map((r) => db().doc(`billingInvoices/${r.id}`)));
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
+    const had = known[i].exists ? known[i].data().method : null;
+    r.method = had || (r.status === 'paid' ? await paymentMethodOf(sub.gateway, k, r.raw).catch(() => null) : null);
+  }
   const batch = db().batch();
   for (const r of rows) {
-    const { id, ...data } = r;
+    const { id, raw, ...data } = r;
     batch.set(db().doc(`billingInvoices/${id}`), {
       ...data, workspaceId: wid, gateway: sub.gateway, subscriptionId: sub.id, planId: sub.planId,
       mode: modeOf(sub.gateway, k), syncedAt: FieldValue.serverTimestamp(),
     }, { merge: true });
   }
   await batch.commit();
+  // The latest payment, for the platform admin's workspace list.
+  const paid = rows.filter((r) => r.status === 'paid').sort((a, b) => toMillis(b.paidAt || b.createdAt) - toMillis(a.paidAt || a.createdAt));
+  if (paid.length) {
+    await db().doc(`billing/${wid}`).set({
+      lastPaymentAt: paid[0].paidAt || paid[0].createdAt || null, lastPaymentAmount: paid[0].amount, lastPaymentCurrency: paid[0].currency,
+      paymentMethod: paid.find((r) => r.method)?.method || null,
+    }, { merge: true });
+  }
 }
+
+/** "Visa •••• 4366", "UPI · name@okhdfc", "Netbanking · HDFC"… */
+function methodText(type, { brand, last4, vpa, bank, wallet } = {}) {
+  const cap = (x) => String(x || '').replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+  if (type === 'card') return [cap(brand) || 'Card', last4 ? `•••• ${last4}` : ''].filter(Boolean).join(' ');
+  if (type === 'upi') return vpa ? `UPI · ${vpa}` : 'UPI';
+  if (type === 'netbanking') return bank ? `Netbanking · ${bank}` : 'Netbanking';
+  if (type === 'wallet') return wallet ? `Wallet · ${cap(wallet)}` : 'Wallet';
+  if (type === 'emandate' || type === 'nach') return 'Bank mandate';
+  return type ? cap(type) : null;
+}
+
+/** How a paid gateway invoice was paid. */
+async function paymentMethodOf(gateway, k, inv) {
+  if (gateway === 'razorpay') {
+    if (!inv?.payment_id) return null;
+    const p = await razorpayApi(k, 'GET', `/payments/${encodeURIComponent(inv.payment_id)}?expand[]=card`);
+    return methodText(p.method, { brand: p.card?.network, last4: p.card?.last4, vpa: p.vpa, bank: p.bank, wallet: p.wallet });
+  }
+  let details = null;
+  const chargeId = typeof inv?.charge === 'string' ? inv.charge : inv?.charge?.id;
+  if (chargeId) details = (await stripeApi(k, 'GET', `/charges/${chargeId}`)).payment_method_details;
+  else if (inv?.payment_intent) {
+    const piId = typeof inv.payment_intent === 'string' ? inv.payment_intent : inv.payment_intent.id;
+    details = (await stripeApi(k, 'GET', `/payment_intents/${piId}`, { expand: ['latest_charge'] })).latest_charge?.payment_method_details;
+  }
+  if (!details) return null;
+  const t = details.type;
+  return methodText(t, { brand: details[t]?.brand, last4: details[t]?.last4, vpa: details[t]?.vpa, bank: details[t]?.bank });
+}
+
+// ---------------------------------------------------------------- plan history
+/**
+ * Every change of a workspace's plan status, plan or subscription is dated on billing/{wid}
+ * (statusSince, planSince, subscribedAt) and written to billingHistory (server-only).
+ * Covers every path (checkout, webhooks, daily job, platform admin) in one place.
+ */
+export const onBillingChanged = onDocumentWritten('billing/{wid}', async (event) => {
+  const before = event.data?.before?.exists ? event.data.before.data() : null;
+  const after = event.data?.after?.exists ? event.data.after.data() : null;
+  if (!after) return;
+  const changed = (key) => (before?.[key] ?? null) !== (after[key] ?? null);
+  const patch = {};
+  if (!before || changed('status')) patch.statusSince = FieldValue.serverTimestamp();
+  if (!before || changed('planId') || (after.status === 'complimentary' && changed('status'))) patch.planSince = FieldValue.serverTimestamp();
+  if (after.subscriptionId && changed('subscriptionId')) patch.subscribedAt = FieldValue.serverTimestamp();
+  if (!Object.keys(patch).length) return;
+  await db().collection('billingHistory').add({
+    workspaceId: event.params.wid, at: FieldValue.serverTimestamp(),
+    status: after.status || null, planId: after.planId || null, planName: after.planName || '',
+    previousStatus: before?.status || null, previousPlanName: before?.planName || '',
+    gateway: after.gateway || null, interval: after.interval || null, amount: Number(after.amount) || 0, currency: after.currency || null,
+    reason: after.endedReason || after.compReason || null,
+  });
+  await event.data.after.ref.set(patch, { merge: true });
+});
 
 // ---------------------------------------------------------------- workspace setup
 /** Exact counters for the plan limits (server count). */
@@ -458,6 +534,36 @@ function publicBilling(b) {
     pendingPlanId: b.pendingPlanId || null, amount: Number(b.amount) || 0, currency: b.currency || null,
     active: planActive(b), hasSubscription: !!b.subscriptionId, awaitingPayment: !!b.pendingSubscriptionId,
   };
+}
+
+/** Everything the platform owner sees about one workspace's plan. */
+function adminBilling(b) {
+  if (!b) return null;
+  return {
+    ...publicBilling(b),
+    statusSince: iso(b.statusSince), planSince: iso(b.planSince), subscribedAt: iso(b.subscribedAt),
+    currentPeriodStart: iso(b.currentPeriodStart), lastPaymentAt: iso(b.lastPaymentAt),
+    lastPaymentAmount: Number(b.lastPaymentAmount) || 0, lastPaymentCurrency: b.lastPaymentCurrency || null,
+    paymentMethod: b.paymentMethod || null, subscriptionId: b.subscriptionId || null, customerId: b.customerId || null,
+    endedReason: b.endedReason || null, compReason: b.compReason || null,
+    createdAt: iso(b.createdAt), updatedAt: iso(b.updatedAt),
+  };
+}
+
+/** Paid totals of one workspace, live and test kept apart. */
+function paidSummary(invoices) {
+  const out = { live: 0, test: 0, count: 0, currency: null, mode: null };
+  for (const i of invoices) {
+    if (i.status !== 'paid') continue;
+    out[i.mode === 'live' ? 'live' : 'test'] += Number(i.amount) || 0;
+    out.count++;
+    out.currency = out.currency || i.currency || null;
+  }
+  const latest = [...invoices].sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt))[0];
+  out.mode = latest?.mode || null;
+  out.live = round2(out.live);
+  out.test = round2(out.test);
+  return out;
 }
 
 function publicConfig(cfg) {
@@ -1008,21 +1114,64 @@ export const platformBilling = onCall(async (req) => {
     }
 
     case 'workspaces': {
-      const [ws, bs, us] = await Promise.all([db().collection('workspaces').get(), db().collection('billing').get(), db().collection('usage').get()]);
+      const [ws, bs, us, inv] = await Promise.all([
+        db().collection('workspaces').get(), db().collection('billing').get(), db().collection('usage').get(), db().collection('billingInvoices').get(),
+      ]);
       const bm = Object.fromEntries(bs.docs.map((x) => [x.id, x.data()]));
       const um = Object.fromEntries(us.docs.map((x) => [x.id, x.data()]));
-      const owners = {};
+      const im = {};
+      for (const x of inv.docs) (im[x.data().workspaceId] ||= []).push(x.data());
+      const owners = {}, ownerNames = {};
       const ids = [...new Set(ws.docs.map((w) => w.data().ownerId).filter(Boolean))];
       for (let i = 0; i < ids.length; i += 100) {
         const r = await getAuth().getUsers(ids.slice(i, i + 100).map((uid) => ({ uid })));
-        for (const u of r.users) owners[u.uid] = u.email || '';
+        for (const u of r.users) {
+          owners[u.uid] = u.email || '';
+          ownerNames[u.uid] = u.displayName || '';
+        }
       }
       return {
         workspaces: ws.docs.map((w) => ({
           id: w.id, name: w.data().name || '', slug: w.data().slug || '', createdAt: iso(w.data().createdAt),
-          ownerEmail: owners[w.data().ownerId] || '', billing: publicBilling(bm[w.id]),
+          ownerEmail: owners[w.data().ownerId] || '', ownerName: ownerNames[w.data().ownerId] || '', billing: adminBilling(bm[w.id]),
+          paid: paidSummary(im[w.id] || []),
           usage: um[w.id] ? { products: um[w.id].products || 0, members: um[w.id].members || 0 } : null,
         })).sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '')),
+      };
+    }
+
+    case 'workspace': {
+      const wid = str(d.workspaceId, 100);
+      const w = await db().doc(`workspaces/${wid}`).get();
+      if (!w.exists) throw fail('not-found', 'Workspace not found');
+      const [b, u, inv, hist] = await Promise.all([
+        loadBilling(wid), db().doc(`usage/${wid}`).get(),
+        db().collection('billingInvoices').where('workspaceId', '==', wid).get(),
+        db().collection('billingHistory').where('workspaceId', '==', wid).get(),
+      ]);
+      let owner = null;
+      try {
+        const o = await getAuth().getUser(w.data().ownerId);
+        owner = { email: o.email || '', name: o.displayName || '' };
+      } catch {}
+      const invoices = inv.docs.map((x) => x.data());
+      return {
+        workspace: { id: wid, name: w.data().name || '', slug: w.data().slug || '', createdAt: iso(w.data().createdAt), owner },
+        billing: adminBilling(b),
+        usage: u.exists ? { products: u.data().products || 0, members: u.data().members || 0 } : null,
+        paid: paidSummary(invoices),
+        invoices: invoices
+          .sort((a, c) => toMillis(c.paidAt || c.createdAt) - toMillis(a.paidAt || a.createdAt)).slice(0, 50)
+          .map((i) => ({
+            number: i.number || '', status: i.status || '', amount: Number(i.amount) || 0, currency: i.currency || '', mode: i.mode || '',
+            gateway: i.gateway || '', method: i.method || null, paidAt: iso(i.paidAt), createdAt: iso(i.createdAt), url: i.url || null,
+          })),
+        history: hist.docs.map((x) => x.data())
+          .sort((a, c) => toMillis(c.at) - toMillis(a.at)).slice(0, 50)
+          .map((h) => ({
+            at: iso(h.at), status: h.status, planName: h.planName || '', previousStatus: h.previousStatus, previousPlanName: h.previousPlanName || '',
+            gateway: h.gateway, interval: h.interval, amount: h.amount || 0, currency: h.currency, reason: h.reason,
+          })),
       };
     }
 

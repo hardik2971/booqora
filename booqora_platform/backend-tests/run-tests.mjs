@@ -23,9 +23,9 @@ if (!env.JAVA_HOME) {
   }
 }
 
-// Emulator-only settings: the fake gateway, and placeholder SMTP secrets (no e-mail is sent).
+// Emulator-only settings: the fake gateway, the fake SMTP server (fake-smtp.mjs) and placeholder SMTP secrets.
 const temp = [
-  [path.join(fnDir, '.env.local'), 'BILLING_STRIPE_API=http://127.0.0.1:4950/stripe\nBILLING_RAZORPAY_API=http://127.0.0.1:4950/razorpay\n'],
+  [path.join(fnDir, '.env.local'), 'BILLING_STRIPE_API=http://127.0.0.1:4950/stripe\nBILLING_RAZORPAY_API=http://127.0.0.1:4950/razorpay\nMAIL_HOST=127.0.0.1\nMAIL_PORT=4951\n'],
   [path.join(fnDir, '.secret.local'), 'MAIL_USERNAME=test\nMAIL_PASSWORD=test\nMAIL_FROM_ADDRESS=test@example.com\n'],
 ];
 const created = [];
@@ -44,7 +44,7 @@ for (const [file, body] of temp) {
 //   node backend-tests/run-tests.mjs ui         browser test (build/web-emulator must exist)
 const files = only === 'rules' ? ['backend-tests/rules.test.mjs']
   : only === 'ui' ? ['backend-tests/ui.e2e.mjs']
-  : ['backend-tests/rules.test.mjs', 'backend-tests/billing.test.mjs'];
+  : ['backend-tests/rules.test.mjs', 'backend-tests/billing.test.mjs', 'backend-tests/account-email.test.mjs'];
 const emulators = only === 'rules' ? 'firestore' : only === 'ui' ? 'auth,firestore,functions,storage' : 'auth,firestore,functions';
 const testCmd = `node --test --test-concurrency=1 --test-reporter=spec ${files.join(' ')}`;
 let code = 1;
