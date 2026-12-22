@@ -4,6 +4,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 
+import 'plan.dart';
 import 'schema.dart';
 import 'session.dart';
 
@@ -129,6 +130,62 @@ class Db {
   static Future<void> set(String c, String id, Map<String, dynamic> data, {bool merge = true}) =>
       col(c).doc(id).set({...data, 'updatedAt': FieldValue.serverTimestamp()}, SetOptions(merge: merge));
 
+  // ---------------- Plan-counted records (products, team members) ----------------
+  static DocumentReference<Map<String, dynamic>> get usageRef => fs.collection('usage').doc(wid);
+
+  static Map<String, dynamic> _countOp(String c, String id, int delta) => {
+        c: FieldValue.increment(delta),
+        'op': {'col': c, 'id': id, 'delta': delta},
+        'updatedAt': FieldValue.serverTimestamp(),
+      };
+
+  /// Commits a batch that changes a plan-counted record. The rules require the paired change of
+  /// usage/{wid}; if the counters do not exist yet (older workspace) the server creates them and
+  /// the batch is retried once. A refusal by the plan is turned into a clear message.
+  static Future<void> _commitCounted(String c, WriteBatch Function() build) async {
+    for (var attempt = 0; ; attempt++) {
+      try {
+        await build().commit();
+        return;
+      } on FirebaseException catch (e) {
+        if (e.code == 'not-found' && attempt == 0) {
+          await PlanServer.ensure(wid);
+          continue;
+        }
+        if (e.code == 'permission-denied') throw PlanLimitException.forKey(c);
+        rethrow;
+      }
+    }
+  }
+
+  /// Creates a product (or other counted record) together with its plan counter.
+  static Future<String> createCounted(String c, Map<String, dynamic> data, {String? label}) async {
+    final s = Session.instance;
+    if (s.readOnly) throw PlanLimitException.readOnly();
+    if (!s.canAdd(c)) throw PlanLimitException.forKey(c);
+    final ref = col(c).doc();
+    final payload = <String, dynamic>{
+      ...data,
+      'createdAt': FieldValue.serverTimestamp(),
+      'updatedAt': FieldValue.serverTimestamp(),
+      'createdBy': _uid,
+    };
+    await _commitCounted(c, () => fs.batch()
+      ..set(ref, payload)
+      ..update(usageRef, _countOp(c, ref.id, 1)));
+    log(c, ref.id, 'created', label ?? (data['name'] ?? '').toString());
+    return ref.id;
+  }
+
+  /// Deletes a counted record and frees its place on the plan.
+  static Future<void> removeCounted(String c, String id, {String? label}) async {
+    if (Session.instance.readOnly) throw PlanLimitException.readOnly();
+    await _commitCounted(c, () => fs.batch()
+      ..delete(col(c).doc(id))
+      ..update(usageRef, _countOp(c, id, -1)));
+    log(c, id, 'deleted', label ?? '');
+  }
+
   static Future<void> remove(String c, String id, {String? label}) async {
     await col(c).doc(id).delete();
     log(c, id, 'deleted', label ?? '');
@@ -179,4 +236,27 @@ class Db {
   }
 
   static String newId() => fs.collection('_').doc().id;
+}
+
+/// Thrown when the workspace's plan does not allow a change. The message says what is allowed;
+/// it never points to buying a plan (plans are managed outside the app).
+class PlanLimitException implements Exception {
+  final String message;
+  const PlanLimitException(this.message);
+
+  factory PlanLimitException.forKey(String key) {
+    final s = Session.instance;
+    if (s.readOnly) return PlanLimitException.readOnly();
+    final l = s.limit(key);
+    final noun = key == C.members ? 'team member' : 'product';
+    if (l < 0) return const PlanLimitException('This change was refused. Pull to refresh and try again.');
+    return PlanLimitException('Your workspace\'s ${s.plan?.planName ?? 'current'} plan allows $l $noun${l == 1 ? '' : 's'}, '
+        'and that limit is reached.');
+  }
+
+  factory PlanLimitException.readOnly() =>
+      const PlanLimitException('This workspace\'s plan has ended, so the workspace is read-only for now. Your data is safe.');
+
+  @override
+  String toString() => message;
 }

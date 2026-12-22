@@ -5,6 +5,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 
 import 'db.dart';
+import 'plan.dart';
 import 'schema.dart';
 
 /// Global auth + workspace state. Listenable so the router can refresh.
@@ -21,13 +22,20 @@ class Session extends ChangeNotifier {
   Doc? member;
   Doc? pendingInvite;
 
+  /// The workspace's plan (billing/{wid}, written by the server). Null = no plan system.
+  PlanState? plan;
+
+  /// Counters behind the plan limits (usage/{wid}).
+  Doc? usage;
+
   /// True once a verification e-mail was sent in this session.
   bool verificationSent = false;
   bool authResolved = false;
   bool loading = true;
 
-  StreamSubscription? _authSub, _profileSub, _wsSub, _memberSub;
+  StreamSubscription? _authSub, _profileSub, _wsSub, _memberSub, _planSub, _usageSub;
   String? _activeWid;
+  String? _ensuredWid;
 
   String? get workspaceId => profile?.s('workspaceId').isNotEmpty == true ? profile!.s('workspaceId') : null;
   bool get signedIn => user != null && !(user!.isAnonymous);
@@ -42,6 +50,48 @@ class Session extends ChangeNotifier {
   String get role => member?.s('role', 'member') ?? 'member';
   bool get isOwner => role == 'owner';
   bool get isAdmin => role == 'owner' || role == 'admin';
+
+  // ---------------- Plan ----------------
+  /// False when the plan has lapsed: the rules then refuse every change in the workspace.
+  bool get planActive => plan?.active ?? true;
+  bool get readOnly => !planActive;
+
+  /// Plan limit for 'members' or 'products'; -1 = unlimited.
+  int limit(String key) => plan?.limits.of(key) ?? -1;
+  int used(String key) => usage?.i(key, 0) ?? 0;
+
+  /// Whether one more product / team member fits the plan.
+  bool canAdd(String key) {
+    final l = limit(key);
+    return l < 0 || used(key) < l;
+  }
+
+  Future<void> _stopPlan() async {
+    await _planSub?.cancel();
+    await _usageSub?.cancel();
+    _planSub = null;
+    _usageSub = null;
+    plan = null;
+    usage = null;
+  }
+
+  void _watchPlan(String wid) {
+    _planSub?.cancel();
+    _usageSub?.cancel();
+    _planSub = _fs.collection('billing').doc(wid).snapshots().listen((b) {
+      plan = b.exists ? PlanState.fromDoc(b.data() ?? {}, Doc.toDate) : null;
+      notifyListeners();
+    }, onError: (_) {});
+    _usageSub = _fs.collection('usage').doc(wid).snapshots().listen((u) {
+      usage = u.exists ? Doc.of(u) : null;
+      // Workspaces created before plans existed get their counters from the server once.
+      if (!u.exists && !u.metadata.isFromCache && _ensuredWid != wid) {
+        _ensuredWid = wid;
+        PlanServer.ensure(wid).catchError((_) {});
+      }
+      notifyListeners();
+    }, onError: (_) {});
+  }
 
   Map<String, dynamic> settings(String section) {
     final s = workspace?.m('settings') ?? {};
@@ -70,6 +120,8 @@ class Session extends ChangeNotifier {
     await _profileSub?.cancel();
     await _wsSub?.cancel();
     await _memberSub?.cancel();
+    await _stopPlan();
+    _ensuredWid = null;
     profile = null;
     workspace = null;
     member = null;
@@ -107,6 +159,7 @@ class Session extends ChangeNotifier {
       }
       await _wsSub?.cancel();
       await _memberSub?.cancel();
+      await _stopPlan();
       _wsSub = null;
       _memberSub = null;
       if (wid == null) {
@@ -132,6 +185,7 @@ class Session extends ChangeNotifier {
           workspace = null;
         }
         settle();
+        if (member != null && _planSub == null) _watchPlan(wid);
         if (member != null && _wsSub == null) {
           _wsSub = _fs.collection(C.workspaces).doc(wid).snapshots().listen((w) {
             workspace = w.exists ? Doc.of(w) : null;
@@ -332,6 +386,8 @@ class Session extends ChangeNotifier {
       'joinedAt': now,
       'createdAt': now,
     });
+    // Counters behind the plan limits (the owner is the first member).
+    batch.set(_fs.collection('usage').doc(ws.id), {'products': 0, 'members': 1, 'updatedAt': now});
     batch.set(ws.collection(C.collections).doc('all-products'), {
       'name': 'All products',
       'isSystem': true,
@@ -404,7 +460,20 @@ class Session extends ChangeNotifier {
       'createdAt': FieldValue.serverTimestamp(),
     });
     batch.set(_fs.collection(C.users).doc(u.uid), {'workspaceId': wid}, SetOptions(merge: true));
-    await batch.commit();
+    // Takes a seat on the workspace's plan (the rules refuse it when the team is full).
+    batch.update(_fs.collection('usage').doc(wid), {
+      'members': FieldValue.increment(1),
+      'op': {'col': C.members, 'id': u.uid, 'delta': 1},
+      'updatedAt': FieldValue.serverTimestamp(),
+    });
+    try {
+      await batch.commit();
+    } on FirebaseException catch (e) {
+      if (e.code == 'permission-denied' || e.code == 'not-found') {
+        throw Exception('This workspace has no free seat on its plan, or its plan has ended. Let the person who invited you know.');
+      }
+      rethrow;
+    }
     await _fs.collection(C.invites).doc(u.email!.toLowerCase()).delete();
     pendingInvite = null;
   }
@@ -415,6 +484,8 @@ class Session extends ChangeNotifier {
     _profileSub?.cancel();
     _wsSub?.cancel();
     _memberSub?.cancel();
+    _planSub?.cancel();
+    _usageSub?.cancel();
     super.dispose();
   }
 }

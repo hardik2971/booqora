@@ -15,6 +15,7 @@ import '../../widgets/anim.dart';
 import '../../widgets/common.dart';
 import '../../widgets/mobile.dart';
 import '../../widgets/side_panel.dart';
+import '../../widgets/plan_notice.dart';
 import '../reports/report_kit.dart';
 import '../welcome/illustrations.dart';
 import 'setup_steps.dart';
@@ -70,6 +71,7 @@ class _HomePageState extends State<HomePage> {
             physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
             slivers: [
               const SliverToBoxAdapter(child: SafeArea(bottom: false, child: _Header())),
+              const SliverToBoxAdapter(child: PlanNotice()),
               SliverToBoxAdapter(
                 child: MultiStream(
                   streams: _streams,

@@ -9,6 +9,7 @@ import '../../core/theme.dart';
 import '../../data/db.dart';
 import '../../data/pricing.dart';
 import '../../data/schema.dart';
+import '../../data/session.dart';
 import '../../widgets/anim.dart';
 import '../../widgets/common.dart';
 import '../../widgets/inputs.dart';
@@ -203,13 +204,14 @@ Future<void> createStockItems({
 
 /// Deletes a product together with its stock items.
 Future<void> deleteProduct(Doc p) async {
+  if (Session.instance.readOnly) throw PlanLimitException.readOnly();
   final items = await Db.listWhere(C.stockItems, 'productId', p.id);
   final batch = Db.fs.batch();
   for (final s in items) {
     batch.delete(Db.col(C.stockItems).doc(s.id));
   }
   await batch.commit();
-  await Db.remove(C.products, p.id, label: p.s('name'));
+  await Db.removeCounted(C.products, p.id, label: p.s('name'));
 }
 
 Future<void> deleteStockItem(Doc product, Doc s) async {

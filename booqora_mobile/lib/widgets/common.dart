@@ -3,6 +3,8 @@ import 'package:flutter_animate/flutter_animate.dart';
 
 import '../core/format.dart';
 import '../core/theme.dart';
+import '../data/db.dart' show PlanLimitException;
+import '../data/session.dart';
 import 'anim.dart';
 
 /// Booqora logo. [mark] shows only the "B" icon.
@@ -476,7 +478,9 @@ Future<bool> confirmDialog(BuildContext context,
 
 /// Friendly error text for Firebase exceptions.
 String friendlyError(Object e) {
+  if (e is PlanLimitException) return e.message;
   final s = e.toString();
+  if (Session.instance.readOnly && s.contains('permission-denied')) return PlanLimitException.readOnly().message;
   final m = RegExp(r'\] (.*)$').firstMatch(s);
   return m?.group(1) ?? s.replaceAll('Exception: ', '');
 }

@@ -120,7 +120,7 @@ class _ProductViewState extends State<_ProductView> {
       copy['name'] = '${p.s('name')} (copy)';
       copy['slug'] = '${p.s('slug')}-copy';
       copy['quantity'] = 0;
-      final id = await Db.create(C.products, copy);
+      final id = await Db.createCounted(C.products, copy);
       if (mounted) {
         toast(context, 'Product duplicated');
         // Works whether this page was opened as a router page or a container transform.

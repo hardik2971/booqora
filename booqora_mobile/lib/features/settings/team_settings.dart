@@ -18,6 +18,11 @@ class TeamSettings extends StatelessWidget {
   const TeamSettings({super.key});
 
   Future<void> _invite(BuildContext context) async {
+    final s = Session.instance;
+    if (s.readOnly || !s.canAdd(C.members)) {
+      toast(context, PlanLimitException.forKey(C.members).message, error: true);
+      return;
+    }
     final email = TextEditingController();
     var role = 'member';
     final ok = await sheetForm(
@@ -66,6 +71,9 @@ class TeamSettings extends StatelessWidget {
           });
         } on FirebaseException catch (err) {
           // The rules refuse to overwrite a pending invite that belongs to another workspace.
+          if (err.code == 'permission-denied' && (Session.instance.readOnly || !Session.instance.canAdd(C.members))) {
+            throw PlanLimitException.forKey(C.members);
+          }
           if (err.code == 'permission-denied') {
             throw Exception('$e cannot be invited right now. It may already have a pending invitation from another workspace.');
           }
@@ -156,7 +164,9 @@ class _TeamSummary extends StatelessWidget {
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text('$members team member${members == 1 ? '' : 's'}', style: const TextStyle(fontWeight: FontWeight.w800, color: Colors.white, fontSize: 16)),
-            Text(invites == 0 ? 'No pending invites · no member limit' : '$invites pending invite${invites == 1 ? '' : 's'} · no member limit',
+            Text(
+                '${invites == 0 ? 'No pending invites' : '$invites pending invite${invites == 1 ? '' : 's'}'} · '
+                '${Session.instance.limit(C.members) < 0 ? 'no member limit' : '$members of ${Session.instance.limit(C.members)} seats used'}',
                 style: const TextStyle(color: Colors.white70, fontSize: 12.5)),
           ]),
         ),
@@ -183,7 +193,7 @@ class _MemberTile extends StatelessWidget {
         title: 'Remove ${member.s('name')}?', message: 'They will immediately lose access to this workspace.', confirmLabel: 'Remove', danger: true);
     if (!ok) return;
     try {
-      await Db.remove(C.members, member.id, label: member.s('name'));
+      await Db.removeCounted(C.members, member.id, label: member.s('name'));
       if (context.mounted) toast(context, 'Team member removed');
     } catch (e) {
       if (context.mounted) toast(context, friendlyError(e), error: true);

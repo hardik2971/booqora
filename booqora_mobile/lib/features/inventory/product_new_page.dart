@@ -49,7 +49,7 @@ class _ProductNewPageState extends State<ProductNewPage> {
     try {
       final name = _name.text.trim();
       final qty = _qty.clamp(0, 500);
-      final id = await Db.create(C.products, {
+      final id = await Db.createCounted(C.products, {
         'name': name,
         'sku': '',
         'type': _type,
