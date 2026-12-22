@@ -6,20 +6,27 @@
 // all browser access). Customer payments are created with that workspace's own keys, so the
 // money goes straight to the business's own provider account, never to the platform operator.
 // SMTP credentials (platform e-mail) are read from Google Secret Manager.
+import './options.js';
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import { onDocumentCreated, onDocumentUpdated } from 'firebase-functions/v2/firestore';
-import { setGlobalOptions, logger } from 'firebase-functions/v2';
+import { logger } from 'firebase-functions/v2';
 import { defineSecret } from 'firebase-functions/params';
 import { initializeApp } from 'firebase-admin/app';
 import { getFirestore, FieldValue, Timestamp } from 'firebase-admin/firestore';
 import crypto from 'node:crypto';
+import { loadBilling, featureOn } from './billing.js';
 // Heavy SDKs are loaded on first use (faster cold starts and deploy discovery).
 const loadStripe = async (secretKey) => new (await import('stripe')).default(secretKey);
 const loadMailer = async () => (await import('nodemailer')).default;
 
 initializeApp();
 const db = getFirestore();
-setGlobalOptions({ region: 'asia-south1', maxInstances: 10, memory: '256MiB' });
+
+// Subscription plans: the platform owner's income (see billing.js).
+export { billing, platformBilling, stripeBillingWebhook, razorpayBillingWebhook, billingDaily, onWorkspaceCreated } from './billing.js';
+
+const PLAN_STORE_OFF = 'This store is not taking online bookings right now';
+const PLAN_PAY_OFF = "Online payments are not included in this store's plan.";
 
 // ---------- Secrets (platform e-mail only) ----------
 const MAIL_USERNAME = defineSecret('MAIL_USERNAME');
@@ -323,6 +330,9 @@ export const paymentConfig = onCall(async (req) => {
   const wid = await resolveWorkspaceId(req.data || {});
   const ws = await loadWorkspace(wid);
   const providers = providerStatus(ws, await loadPaymentKeys(wid));
+  if (!featureOn(await loadBilling(wid), 'onlinePayments')) {
+    for (const p of Object.values(providers)) if (p && typeof p === 'object') { p.available = false; p.reason = PLAN_PAY_OFF; }
+  }
   const checkout = ws?.settings?.checkout || {};
   return {
     workspaceId: wid,
@@ -400,6 +410,7 @@ export const createPayment = onCall(async (req) => {
   if (!PROVIDER_NAMES[provider]) throw new HttpsError('invalid-argument', 'Unknown provider');
   if (!orderId) throw new HttpsError('invalid-argument', 'orderId is required');
   const ws = await loadWorkspace(workspaceId);
+  if (!featureOn(await loadBilling(workspaceId), 'onlinePayments')) throw new HttpsError('failed-precondition', PLAN_PAY_OFF);
   const keys = await loadPaymentKeys(workspaceId);
   const status = providerStatus(ws, keys)[provider];
   if (!status.available) throw new HttpsError('failed-precondition', status.reason || 'Provider unavailable');
@@ -778,6 +789,7 @@ export const onlineOrder = onCall(async (req) => {
   const wid = await resolveWorkspaceId({ slug: input.slug });
   const ws = await loadWorkspace(wid);
   if (ws?.settings?.store?.enabled === false) throw new HttpsError('failed-precondition', 'This store is not taking bookings right now');
+  if (!featureOn(await loadBilling(wid), 'onlineStore')) throw new HttpsError('failed-precondition', PLAN_STORE_OFF);
   // Signed-in store customers book under their own account.
   const account = await findAccountCustomer(wid, req.auth);
   const q = await priceOnlineOrder(wid, ws, input, account);

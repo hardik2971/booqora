@@ -23,6 +23,35 @@ service cloud.firestore {
       return signedIn() && request.auth.token.email != null && request.auth.token.email_verified == true;
     }
 
+    // ---------- Subscription plans (enforced here, not only in the apps) ----------
+    // billing/{wid} is written ONLY by Cloud Functions (checkout, gateway webhooks, daily job,
+    // platform admin). No billing doc = subscriptions are not switched on for this workspace yet.
+    function billingPath(wid) { return /databases/$(database)/documents/billing/$(wid); }
+    function usagePath(wid) { return /databases/$(database)/documents/usage/$(wid); }
+    function billingOf(wid) { return get(billingPath(wid)).data; }
+    // A workspace may write while its plan is in good standing. An expired trial is refused at
+    // once (by time), even before the daily job marks it expired.
+    function planActive(b) {
+      return b.status in ['active', 'complimentary', 'past_due']
+        || (b.status == 'trialing' && b.trialEndsAt > request.time);
+    }
+    function billingOk(wid) { return !exists(billingPath(wid)) || planActive(billingOf(wid)); }
+    // Plan limit for a counted resource; -1 means unlimited.
+    function limitOf(wid, key) {
+      return !exists(billingPath(wid)) ? -1 : billingOf(wid).get('limits', {}).get(key, -1);
+    }
+    // Counted create/delete: the same batch must move usage/{wid}.<col> by exactly one and name
+    // this document in usage.op, so the count cannot drift and a limit cannot be bypassed.
+    function countedChange(wid, col, id, delta) {
+      let before = get(usagePath(wid)).data;
+      let after = getAfter(usagePath(wid)).data;
+      let lim = limitOf(wid, col);
+      return after.op.col == col && after.op.id == id && after.op.delta == delta
+        && after.get(col, 0) == before.get(col, 0) + delta
+        && (delta < 0 || lim < 0 || after.get(col, 0) <= lim);
+    }
+    function isPlatformAdmin() { return signedIn() && request.auth.token.get('platformAdmin', false) == true; }
+
     // ---------- Users ----------
     match /users/{userId} {
       allow read, create, update: if signedIn() && uid() == userId;
@@ -35,7 +64,7 @@ service cloud.firestore {
       allow create: if signedIn()
         && (isMember(request.resource.data.workspaceId)
             || getAfter(wsPath(request.resource.data.workspaceId)).data.ownerId == uid());
-      allow update: if isMember(resource.data.workspaceId)
+      allow update: if isMember(resource.data.workspaceId) && billingOk(resource.data.workspaceId)
         && request.resource.data.workspaceId == resource.data.workspaceId;
       allow delete: if isAdmin(resource.data.workspaceId);
     }
@@ -47,6 +76,65 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // ---------- Subscription plans and billing ----------
+    // Plans and the public billing config are readable by anyone (pricing pages); only the
+    // platform owner changes them, through the `platformBilling` Cloud Function.
+    match /plans/{planId} {
+      allow read: if true;
+      allow write: if false;
+    }
+    match /platform/{docId} {
+      allow read: if docId == 'billing';
+      allow write: if false;
+    }
+    // Gateway keys of the platform owner, webhook ledger and invoices: server only.
+    match /platformSecrets/{docId} {
+      allow read, write: if false;
+    }
+    match /billingEvents/{id} {
+      allow read, write: if false;
+    }
+    match /billingInvoices/{id} {
+      allow read, write: if false;
+    }
+    // A workspace's subscription: members can watch it, nobody but the server can change it.
+    match /billing/{wid} {
+      allow read: if isMember(wid) || isPlatformAdmin();
+      allow write: if false;
+    }
+    // Counters behind the plan limits. Created with the workspace; every change must be paired
+    // with the create/delete of the document it names in `op` (checked both ways).
+    match /usage/{wid} {
+      allow read: if isMember(wid) || isPlatformAdmin();
+      allow create: if signedIn() && !exists(wsPath(wid))
+        && getAfter(wsPath(wid)).data.ownerId == uid()
+        && request.resource.data.keys().hasOnly(['products', 'members', 'updatedAt'])
+        && request.resource.data.products == 0 && request.resource.data.members == 1;
+      allow update: if canWrite(wid)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['products', 'members', 'op', 'updatedAt'])
+        && request.resource.data.op.keys().hasOnly(['col', 'id', 'delta'])
+        && request.resource.data.op.col in ['products', 'members']
+        && request.resource.data.op.id is string
+        && request.resource.data.op.delta in [1, -1]
+        && (request.resource.data.op.col == 'products'
+              ? request.resource.data.get('members', 0) == resource.data.get('members', 0)
+              : request.resource.data.get('products', 0) == resource.data.get('products', 0))
+        && request.resource.data.get(request.resource.data.op.col, 0)
+              == resource.data.get(request.resource.data.op.col, 0) + request.resource.data.op.delta
+        && (request.resource.data.op.delta == 1
+              ? (!exists(/databases/$(database)/documents/workspaces/$(wid)/$(request.resource.data.op.col)/$(request.resource.data.op.id))
+                 && existsAfter(/databases/$(database)/documents/workspaces/$(wid)/$(request.resource.data.op.col)/$(request.resource.data.op.id)))
+              : (exists(/databases/$(database)/documents/workspaces/$(wid)/$(request.resource.data.op.col)/$(request.resource.data.op.id))
+                 && !existsAfter(/databases/$(database)/documents/workspaces/$(wid)/$(request.resource.data.op.col)/$(request.resource.data.op.id))));
+      allow delete: if false;
+    }
+
+    // A seat is free when the plan has no member limit or the team is below it.
+    function seatFree(wid) {
+      let lim = limitOf(wid, 'members');
+      return lim < 0 || get(usagePath(wid)).data.get('members', 0) < lim;
+    }
+
     // ---------- Team invites (doc id = invitee email, lowercase) ----------
     // The invitee can read, accept or decline it only with a verified e-mail address.
     match /invites/{email} {
@@ -55,7 +143,9 @@ service cloud.firestore {
       allow list: if signedIn() && isMember(resource.data.workspaceId);
       // Create: only an admin of the workspace the invite is for.
       allow create: if isAdmin(request.resource.data.workspaceId)
-        && request.resource.data.role in ['admin', 'member'];
+        && request.resource.data.role in ['admin', 'member']
+        && billingOk(request.resource.data.workspaceId)
+        && seatFree(request.resource.data.workspaceId);
       // Update: only an admin of the workspace that owns the pending invite, and the
       // invite can never be moved to another workspace.
       allow update: if isAdmin(resource.data.workspaceId)
@@ -69,7 +159,7 @@ service cloud.firestore {
     match /workspaces/{wid} {
       allow create: if signedIn() && request.resource.data.ownerId == uid();
       allow read: if isMember(wid);
-      allow update: if isMember(wid) && request.resource.data.ownerId == resource.data.ownerId;
+      allow update: if isMember(wid) && billingOk(wid) && request.resource.data.ownerId == resource.data.ownerId;
       allow delete: if isMember(wid) && resource.data.ownerId == uid();
 
       match /members/{memberId} {
@@ -78,41 +168,47 @@ service cloud.firestore {
         // (only with a verified e-mail address that matches the invite).
         allow create: if signedIn() && uid() == memberId && (
           (getAfter(wsPath(wid)).data.ownerId == uid() && request.resource.data.role == 'owner')
-          || (hasVerifiedEmail()
+          || (hasVerifiedEmail() && billingOk(wid) && countedChange(wid, 'members', memberId, 1)
               && exists(/databases/$(database)/documents/invites/$(emailLower()))
               && get(/databases/$(database)/documents/invites/$(emailLower())).data.workspaceId == wid
               && request.resource.data.role == get(/databases/$(database)/documents/invites/$(emailLower())).data.role)
         );
-        allow update: if isAdmin(wid)
+        allow update: if (isAdmin(wid) && billingOk(wid))
           || (signedIn() && uid() == memberId
               && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'updatedAt']));
-        allow delete: if isAdmin(wid) && resource.data.role != 'owner';
+        allow delete: if isAdmin(wid) && resource.data.role != 'owner' && countedChange(wid, 'members', memberId, -1);
       }
 
       // Storefront-readable catalog.
+      // Products count towards the plan's product limit (see countedChange).
       match /products/{id} {
         allow read: if isMember(wid) || resource.data.showInStore == true;
-        allow write: if canWrite(wid);
+        allow create: if canWrite(wid) && billingOk(wid) && countedChange(wid, 'products', id, 1);
+        allow update: if canWrite(wid) && billingOk(wid);
+        allow delete: if canWrite(wid) && billingOk(wid) && countedChange(wid, 'products', id, -1);
       }
       match /collections/{id} {
         allow read: if isMember(wid) || resource.data.showInStore == true;
-        allow write: if canWrite(wid);
+        allow write: if canWrite(wid) && billingOk(wid);
       }
       match /bundles/{id} {
         allow read: if isMember(wid) || resource.data.showInStore == true;
-        allow write: if canWrite(wid);
+        allow write: if canWrite(wid) && billingOk(wid);
       }
 
       // Orders: staff only. Storefront bookings are created by the `onlineOrder` Cloud Function,
       // which prices, taxes, stock-checks and numbers them on the server (Admin SDK bypasses rules).
       match /orders/{id} {
-        allow read, create, update, delete: if isMember(wid);
+        allow read: if isMember(wid);
+        allow create, update, delete: if isMember(wid) && billingOk(wid);
       }
 
-      // Everything else in the workspace: members only (members collection excluded).
+      // Everything else in the workspace: members only. Collections with their own rules above
+      // are excluded here, because Firestore allows a write if ANY matching rule allows it.
       match /{sub}/{id} {
         allow read: if isMember(wid);
-        allow write: if canWrite(wid) && !(sub in ['members']);
+        allow write: if canWrite(wid) && billingOk(wid)
+          && !(sub in ['members', 'products', 'collections', 'bundles', 'orders']);
       }
     }
   }

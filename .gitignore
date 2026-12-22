@@ -23,3 +23,9 @@ booqora_platform/functions/.secret.local
 
 # Built app packages
 release/
+
+# Backend test dependencies and emulator-only files written by the test runner
+booqora_platform/backend-tests/node_modules/
+booqora_platform/functions/.env.local
+booqora_platform/firestore-debug.log
+booqora_platform/*-debug.log
