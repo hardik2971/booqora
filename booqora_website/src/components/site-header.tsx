@@ -96,6 +96,7 @@ export function SiteHeader() {
             {navItem("product", "Product")}
             {navItem("industries", "Industries")}
             {plainLink("/integrations", "Integrations")}
+            {plainLink("/pricing", "Pricing")}
             {navItem("resources", "Resources")}
           </div>
 
@@ -277,6 +278,9 @@ function MobileMenu({ onClose }: { onClose: () => void }) {
           )}
           <Link href="/integrations" className="block border-b border-line py-4 text-lg font-bold text-ink">
             Integrations
+          </Link>
+          <Link href="/pricing" className="block border-b border-line py-4 text-lg font-bold text-ink">
+            Pricing
           </Link>
           {group(
             "resources",

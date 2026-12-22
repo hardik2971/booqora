@@ -155,6 +155,7 @@ export function SiteFooter() {
     {
       title: "Company",
       links: [
+        { href: "/pricing", label: "Pricing" },
         { href: "/about", label: "About" },
         { href: "/blog", label: "Rental guides" },
         { href: "/contact", label: "Contact" },
