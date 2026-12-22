@@ -87,6 +87,9 @@ async function seed() {
   const trialEnds = Timestamp.fromMillis(Date.now() + 9 * 86400000);
   await makeUser('owner@ui.test').then((uid) => makeWorkspace('trialws', 'Lensly Rentals', uid, 'owner@ui.test', { products: 3, billing: { status: 'trialing', planId: 'pro', ...limitsOf(pro), trialEndsAt: trialEnds, gateway: null, subscriptionId: null } }));
   await makeUser('free@ui.test').then((uid) => makeWorkspace('freews', 'Free Gear Co', uid, 'free@ui.test', { products: 2, billing: { status: 'active', planId: 'free', ...limitsOf(free), gateway: null, subscriptionId: null } }));
+  const soon = Timestamp.fromMillis(Date.now() + 2 * 86400000 - 3600000);
+  await makeUser('soon@ui.test').then((uid) => makeWorkspace('soonws', 'Quick Hire', uid, 'soon@ui.test', { products: 1, billing: { status: 'trialing', planId: 'pro', ...limitsOf(pro), trialEndsAt: soon, gateway: null, subscriptionId: null } }));
+  await makeUser('renew@ui.test').then((uid) => makeWorkspace('renewws', 'Steady Rentals', uid, 'renew@ui.test', { products: 1, billing: { status: 'active', planId: 'pro', ...limitsOf(pro), interval: 'month', amount: 999, currency: 'INR', gateway: 'stripe', subscriptionId: 'sub_seeded', currentPeriodEnd: soon, cancelAtPeriodEnd: false } }));
   await makeUser('expired@ui.test').then((uid) => makeWorkspace('expws', 'Old Tents', uid, 'expired@ui.test', { products: 1, billing: { status: 'expired', planId: null, planName: '', limits: { members: 1, products: 2 }, features: {} } }));
 }
 
@@ -281,6 +284,7 @@ test('trial workspace: banner, billing page, Stripe checkout, plan active', asyn
   // Cancel at period end, then keep it.
   await page.getByRole('button', { name: 'Cancel subscription' }).first().click();
   await page.getByRole('button', { name: 'Cancel subscription' }).last().click();
+  await text(page, 'and will not renew');
   await text(page, 'Keep my subscription', 30000);
   assert.equal((await db.doc('billing/trialws').get()).data().cancelAtPeriodEnd, true);
   await shot(page, '04-billing-cancelled');
@@ -348,6 +352,45 @@ test('platform admin: income, plans, workspaces and billing settings', async () 
   await open(owner, '/platform');
   await text(owner, 'Platform owners only');
   await owner.context().close();
+});
+
+test('plan dates: trial ending soon and a renewal coming up show in the top line', async () => {
+  const page = await newPage('soon');
+  await signIn(page, 'soon@ui.test');
+  await text(page, 'Your free trial of the Pro plan ends in 2 days');
+  await text(page, 'Choose a plan to keep full access');
+  await shot(page, '13-trial-ending');
+  await page.context().close();
+  const r = await newPage('renew');
+  await signIn(r, 'renew@ui.test');
+  await text(r, 'Your Pro plan renews on');
+  await text(r, '₹999 / month');
+  await shot(r, '14-renewal-notice');
+  await r.context().close();
+});
+
+test('free plan: online store and online payments are locked, with a way to the plans', async () => {
+  const page = await newPage('locked');
+  await signIn(page, 'free@ui.test');
+  await open(page, '/online-store');
+  await text(page, 'Online store bookings are not in your Free plan');
+  await shot(page, '15-store-locked');
+  await page.getByRole('button', { name: 'View plans' }).first().click();
+  await waitPath(page, (p) => p.startsWith('/settings/billing'), 'locked-view-plans');
+  await semantics(page);
+  await text(page, 'Choose Pro');
+  await open(page, '/settings/payments');
+  await text(page, 'Online payments are not in your Free plan');
+  await shot(page, '16-payments-locked');
+  await page.context().close();
+  // A plan that includes the store shows no lock.
+  const ok = await newPage('unlocked');
+  await signIn(ok, 'renew@ui.test');
+  await open(ok, '/online-store');
+  await text(ok, 'Take bookings online');
+  const shown = await ok.evaluate(() => (document.querySelector('flt-semantics-host')?.textContent || '').includes('not in your'));
+  assert.equal(shown, false, 'no plan lock on a plan that includes the store');
+  await ok.context().close();
 });
 
 test('billing page on a phone-sized screen', async () => {

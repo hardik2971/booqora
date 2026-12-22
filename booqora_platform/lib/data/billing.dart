@@ -134,9 +134,14 @@ class BillingState {
       (status == 'trialing' && trialEndsAt != null && trialEndsAt!.isAfter(DateTime.now()));
   bool get trialing => status == 'trialing';
   bool get complimentary => status == 'complimentary';
-  int get trialDaysLeft {
-    if (trialEndsAt == null) return 0;
-    final h = trialEndsAt!.difference(DateTime.now()).inHours;
+  int get trialDaysLeft => _daysUntil(trialEndsAt);
+
+  /// Days until the paid period ends (renewal, or the end of a cancelled plan).
+  int get periodDaysLeft => _daysUntil(currentPeriodEnd);
+
+  static int _daysUntil(DateTime? d) {
+    if (d == null) return 0;
+    final h = d.difference(DateTime.now()).inHours;
     return h <= 0 ? 0 : (h / 24).ceil();
   }
 

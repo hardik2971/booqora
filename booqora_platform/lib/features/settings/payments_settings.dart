@@ -8,6 +8,7 @@ import '../../widgets/anim.dart';
 import '../../widgets/common.dart';
 import '../../widgets/inputs.dart';
 import 'settings_kit.dart';
+import '../billing/plan_widgets.dart';
 
 class _KeyField {
   final String key;
@@ -302,6 +303,7 @@ class _PaymentsSettingsState extends SettingsState<PaymentsSettings> {
           tone: Tone.brand,
           icon: Icons.verified_user_outlined,
         ).enter(0),
+        const PlanFeatureNotice('onlinePayments', padding: EdgeInsets.only(top: 16)),
         const SizedBox(height: 20),
         FutureBuilder<Map<String, Map<String, dynamic>>>(
           future: _accounts,

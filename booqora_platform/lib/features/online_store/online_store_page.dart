@@ -13,6 +13,7 @@ import 'section_overview.dart';
 import 'section_preferences.dart';
 import 'section_website.dart';
 import 'store_common.dart';
+import '../billing/plan_widgets.dart';
 
 const storeSections = <(String, String, IconData)>[
   ('overview', 'Overview', Icons.dashboard_outlined),
@@ -54,6 +55,7 @@ class OnlineStorePage extends StatelessWidget {
               ),
             ],
           ),
+          const PlanFeatureNotice('onlineStore', padding: EdgeInsets.fromLTRB(28, 0, 28, 16)),
           Expanded(
             child: wide
                 ? Row(crossAxisAlignment: CrossAxisAlignment.start, children: [

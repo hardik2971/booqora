@@ -322,6 +322,8 @@ class _NavTileState extends State<_NavTile> {
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(color: color, fontWeight: a ? FontWeight.w700 : FontWeight.w500, fontSize: 14)),
                 ),
+                if (widget.item.route == '/online-store' && !Session.instance.feature('onlineStore'))
+                  const Tooltip(message: 'Not in your plan', child: Icon(Icons.lock_outline, size: 16, color: AppColors.muted)),
                 if (widget.item.badge != null)
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),

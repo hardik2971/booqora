@@ -66,6 +66,13 @@ class Session extends ChangeNotifier {
   int limit(String key) => billing?.limits.of(key) ?? -1;
   int used(String key) => usage?.i(key, 0) ?? 0;
 
+  /// Whether the plan includes a module: 'onlineStore' or 'onlinePayments'. No plan system = yes.
+  bool feature(String key) {
+    final b = billing;
+    if (b == null) return true;
+    return key == 'onlineStore' ? b.onlineStore : b.onlinePayments;
+  }
+
   /// Whether one more product / team member fits the plan.
   bool canAdd(String key) {
     final l = limit(key);
