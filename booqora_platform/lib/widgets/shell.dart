@@ -9,6 +9,7 @@ import '../core/theme.dart';
 import '../data/db.dart';
 import '../data/schema.dart';
 import '../data/session.dart';
+import '../features/billing/plan_widgets.dart';
 import 'common.dart';
 
 class NavItem {
@@ -95,7 +96,10 @@ class _AppShellState extends State<AppShell> {
                 Expanded(
                   child: Column(children: [
                     _TopBar(mobile: mobile, onMenu: () => _scaffold.currentState?.openDrawer()),
-                    Expanded(child: widget.child),
+                    const PlanBanner(),
+                    // Each page route's barrier hides everything painted before it from screen
+                    // readers; its own container keeps the sidebar, top bar and banner reachable.
+                    Expanded(child: Semantics(container: true, explicitChildNodes: true, child: widget.child)),
                   ]),
                 ),
               ]),
@@ -342,20 +346,23 @@ class _UserTile extends StatelessWidget {
     final s = context.watch<Session>();
     return PopupMenuButton<String>(
       tooltip: 'Account',
-      offset: const Offset(0, -150),
+      offset: Offset(0, s.platformAdmin ? -200 : -150),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       onSelected: (v) async {
         if (v == 'profile') context.go('/profile');
         if (v == 'settings') context.go('/settings');
+        if (v == 'platform') context.go('/platform');
         if (v == 'logout') {
           await Session.instance.signOut();
           if (context.mounted) context.go('/login');
         }
       },
-      itemBuilder: (_) => const [
-        PopupMenuItem(value: 'profile', child: ListTile(leading: Icon(Icons.person_outline), title: Text('My profile'), dense: true)),
-        PopupMenuItem(value: 'settings', child: ListTile(leading: Icon(Icons.settings_outlined), title: Text('Settings'), dense: true)),
-        PopupMenuItem(value: 'logout', child: ListTile(leading: Icon(Icons.logout, color: AppColors.danger), title: Text('Sign out'), dense: true)),
+      itemBuilder: (_) => [
+        const PopupMenuItem(value: 'profile', child: ListTile(leading: Icon(Icons.person_outline), title: Text('My profile'), dense: true)),
+        const PopupMenuItem(value: 'settings', child: ListTile(leading: Icon(Icons.settings_outlined), title: Text('Settings'), dense: true)),
+        if (s.platformAdmin)
+          const PopupMenuItem(value: 'platform', child: ListTile(leading: Icon(Icons.admin_panel_settings_outlined), title: Text('Platform admin'), dense: true)),
+        const PopupMenuItem(value: 'logout', child: ListTile(leading: Icon(Icons.logout, color: AppColors.danger), title: Text('Sign out'), dense: true)),
       ],
       child: Padding(
         padding: const EdgeInsets.all(12),

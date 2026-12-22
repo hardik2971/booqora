@@ -29,3 +29,5 @@ booqora_platform/backend-tests/node_modules/
 booqora_platform/functions/.env.local
 booqora_platform/firestore-debug.log
 booqora_platform/*-debug.log
+booqora_platform/backend-tests/screenshots/
+booqora_platform/build/

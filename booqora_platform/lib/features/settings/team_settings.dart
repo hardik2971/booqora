@@ -11,12 +11,18 @@ import '../../widgets/anim.dart';
 import '../../widgets/common.dart';
 import '../../widgets/inputs.dart';
 import '../../widgets/table.dart';
+import '../billing/plan_widgets.dart';
 import 'settings_kit.dart';
 
 class TeamSettings extends StatelessWidget {
   const TeamSettings({super.key});
 
   Future<void> _invite(BuildContext context) async {
+    final s = Session.instance;
+    if (s.readOnly || !s.canAdd(C.members)) {
+      await showPlanLimitDialog(context, s.readOnly ? PlanLimitException.readOnly() : PlanLimitException.forKey(C.members));
+      return;
+    }
     final email = TextEditingController();
     var role = 'member';
     final ok = await formDialog(
@@ -85,9 +91,12 @@ class TeamSettings extends StatelessWidget {
           builder: (context, inv) {
             final members = (ms.data ?? []).where((m) => m.b('active', true)).toList();
             final invites = (inv.data?.docs ?? []).map(Doc.of).toList();
+            final seats = s.limit(C.members);
             return SettingsView(
               title: 'Team — ${members.length} active',
-              subtitle: 'Invite colleagues and choose what they can access. There is no limit on the number of team members.',
+              subtitle: seats < 0
+                  ? 'Invite colleagues and choose what they can access.'
+                  : 'Invite colleagues and choose what they can access. Your plan includes $seats team member${seats == 1 ? '' : 's'} (${s.used(C.members)} used).',
               actions: [
                 if (s.isAdmin)
                   FilledButton.icon(
@@ -183,7 +192,7 @@ class _MembersTable extends StatelessWidget {
         danger: true);
     if (!ok) return;
     try {
-      await Db.remove(C.members, m.id, label: m.s('name'));
+      await Db.removeCounted(C.members, m.id, label: m.s('name'));
       if (context.mounted) toast(context, 'Team member removed');
     } catch (e) {
       if (context.mounted) toast(context, friendlyError(e), error: true);

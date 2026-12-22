@@ -139,6 +139,9 @@ class Payments {
   // ---------------- Razorpay Checkout (in-page) ----------------
   static Future<void>? _rzLoading;
 
+  /// Loads Razorpay Checkout once (also used for plan subscriptions, see billing.dart).
+  static Future<void> loadRazorpay() => _loadRazorpay();
+
   static Future<void> _loadRazorpay() {
     if (globalContext.has('Razorpay')) return Future.value();
     return _rzLoading ??= () {

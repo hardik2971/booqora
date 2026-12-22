@@ -915,6 +915,8 @@ export const platformBilling = onCall(async (req) => {
           if (++n === 400) { await batch.commit(); batch = db().batch(); n = 0; }
         }
         if (n) await batch.commit();
+        // Counters behind the limits, for workspaces made before they existed.
+        for (const w of ws.docs) await ensureUsage(w.id);
       }
       await db().doc('platform/billing').set(patch, { merge: true });
       return { ok: true, compedNow };

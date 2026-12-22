@@ -5,7 +5,9 @@ import '../../core/theme.dart';
 import '../../widgets/anim.dart';
 import '../../widgets/common.dart';
 import '../../widgets/page.dart';
+import '../../data/session.dart';
 import 'account_settings.dart';
+import 'billing_settings.dart';
 import 'custom_fields_settings.dart';
 import 'documents_settings.dart';
 import 'emails_settings.dart';
@@ -39,8 +41,16 @@ const _entries = [
   _NavEntry('translations', 'Translations', Icons.translate),
   _NavEntry('security', 'Security', Icons.shield_outlined),
   _NavEntry('team', 'Team', Icons.group_outlined),
+  _NavEntry('billing', 'Plan & billing', Icons.workspace_premium_outlined),
   _NavEntry('account', 'Account', Icons.manage_accounts_outlined),
 ];
+
+/// Plan & billing is shown only when the workspace has a plan (subscriptions switched on).
+/// The open page is always listed (the narrow menu needs its value among the items).
+List<_NavEntry> _visibleFor(String current) => [
+      for (final e in _entries)
+        if (e.key != 'billing' || Session.instance.billing != null || current == 'billing') e,
+    ];
 
 class SettingsPage extends StatelessWidget {
   final String section;
@@ -59,11 +69,13 @@ class SettingsPage extends StatelessWidget {
         'security' => const SecuritySettings(),
         'team' => const TeamSettings(),
         'account' => const AccountSettings(),
+        'billing' => const BillingSettings(),
         _ => const GeneralSettings(),
       };
 
   @override
   Widget build(BuildContext context) {
+    // The billing page stays reachable while the plan loads (and when returning from checkout).
     final key = _entries.any((e) => e.key == section) ? section : 'general';
     final w = MediaQuery.sizeOf(context).width;
     final wide = w >= 1100;
@@ -101,6 +113,7 @@ class _SideNav extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final entries = _visibleFor(current);
     return Container(
       decoration: BoxDecoration(
         color: Colors.white,
@@ -109,12 +122,12 @@ class _SideNav extends StatelessWidget {
       ),
       child: ListView(padding: const EdgeInsets.all(10), children: [
         const _GroupLabel('Back office'),
-        for (var i = 0; i < _entries.length; i++)
+        for (var i = 0; i < entries.length; i++)
           _NavTile(
-            label: _entries[i].label,
-            icon: _entries[i].icon,
-            selected: _entries[i].key == current,
-            onTap: () => context.go('/settings/${_entries[i].key}'),
+            label: entries[i].label,
+            icon: entries[i].icon,
+            selected: entries[i].key == current,
+            onTap: () => context.go('/settings/${entries[i].key}'),
           ).enterX(i, -0.04),
         const SizedBox(height: 12),
         const _GroupLabel('Online bookings'),
@@ -124,7 +137,7 @@ class _SideNav extends StatelessWidget {
           selected: false,
           trailing: const Icon(Icons.arrow_outward, size: 14, color: AppColors.muted),
           onTap: () => context.go('/online-store'),
-        ).enterX(_entries.length, -0.04),
+        ).enterX(entries.length, -0.04),
       ]),
     ).enterX(0, -0.04);
   }
@@ -215,7 +228,7 @@ class _NarrowNav extends StatelessWidget {
           isExpanded: true,
           borderRadius: BorderRadius.circular(12),
           items: [
-            for (final e in _entries)
+            for (final e in _visibleFor(current))
               DropdownMenuItem(
                 value: e.key,
                 child: Row(children: [

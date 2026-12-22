@@ -12,6 +12,7 @@ import '../../widgets/inputs.dart';
 import '../../widgets/page.dart';
 import '../../widgets/side_panel.dart';
 import '../../widgets/table.dart';
+import '../billing/plan_widgets.dart';
 import 'inv_common.dart';
 import 'inventory_page.dart' show DowntimeTable;
 import 'product_tabs.dart';
@@ -73,13 +74,13 @@ class _ProductView extends StatelessWidget {
       copy['name'] = '${p.s('name')} (copy)';
       copy['slug'] = '${p.s('slug')}-copy';
       copy['quantity'] = 0;
-      final id = await Db.create(C.products, copy);
+      final id = await Db.createCounted(C.products, copy, label: copy['name'] as String?);
       if (context.mounted) {
         toast(context, 'Product duplicated');
         context.go('/inventory/products/$id');
       }
     } catch (e) {
-      if (context.mounted) toast(context, friendlyError(e), error: true);
+      if (context.mounted && !await handlePlanError(context, e) && context.mounted) toast(context, friendlyError(e), error: true);
     }
   }
 

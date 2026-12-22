@@ -8,6 +8,7 @@ import '../../data/session.dart';
 import '../../widgets/common.dart';
 import '../../widgets/inputs.dart';
 import '../../widgets/page.dart';
+import '../billing/plan_widgets.dart';
 import 'inv_common.dart';
 
 class ProductNewPage extends StatefulWidget {
@@ -47,7 +48,7 @@ class _ProductNewPageState extends State<ProductNewPage> {
     try {
       final name = _name.text.trim();
       final qty = parseNum(_qty.text, 0).toInt().clamp(0, 500);
-      final id = await Db.create(C.products, {
+      final id = await Db.createCounted(C.products, {
         'name': name,
         'sku': '',
         'type': _type,
@@ -89,7 +90,7 @@ class _ProductNewPageState extends State<ProductNewPage> {
       toast(context, 'Product created');
       context.go('/inventory/products/$id');
     } catch (e) {
-      if (mounted) toast(context, friendlyError(e), error: true);
+      if (mounted && !await handlePlanError(context, e) && mounted) toast(context, friendlyError(e), error: true);
     } finally {
       if (mounted) setState(() => _saving = false);
     }

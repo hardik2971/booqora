@@ -41,8 +41,11 @@ for (const [file, body] of temp) {
   created.push(file);
 }
 
-const files = only === 'rules' ? ['backend-tests/rules.test.mjs'] : ['backend-tests/rules.test.mjs', 'backend-tests/billing.test.mjs'];
-const emulators = only === 'rules' ? 'firestore' : 'auth,firestore,functions';
+//   node backend-tests/run-tests.mjs ui         browser test (build/web-emulator must exist)
+const files = only === 'rules' ? ['backend-tests/rules.test.mjs']
+  : only === 'ui' ? ['backend-tests/ui.e2e.mjs']
+  : ['backend-tests/rules.test.mjs', 'backend-tests/billing.test.mjs'];
+const emulators = only === 'rules' ? 'firestore' : only === 'ui' ? 'auth,firestore,functions,storage' : 'auth,firestore,functions';
 const testCmd = `node --test --test-concurrency=1 --test-reporter=spec ${files.join(' ')}`;
 let code = 1;
 try {

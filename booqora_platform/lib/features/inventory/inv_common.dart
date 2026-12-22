@@ -187,7 +187,8 @@ Future<void> deleteProduct(Doc p) async {
     batch.delete(Db.col(C.stockItems).doc(s.id));
   }
   await batch.commit();
-  await Db.remove(C.products, p.id, label: p.s('name'));
+  // Frees the product's place on the plan in the same write.
+  await Db.removeCounted(C.products, p.id, label: p.s('name'));
 }
 
 Future<void> setDowntimeStatus(Doc d, String status) async {

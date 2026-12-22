@@ -4,6 +4,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 
+import 'billing.dart';
 import 'schema.dart';
 import 'session.dart';
 
@@ -129,6 +130,66 @@ class Db {
   static Future<void> set(String c, String id, Map<String, dynamic> data, {bool merge = true}) =>
       col(c).doc(id).set({...data, 'updatedAt': FieldValue.serverTimestamp()}, SetOptions(merge: merge));
 
+  // ---------------- Plan-counted records (products, team members) ----------------
+  static DocumentReference<Map<String, dynamic>> get usageRef => fs.collection('usage').doc(wid);
+
+  static Map<String, dynamic> _countOp(String c, String id, int delta) => {
+        c: FieldValue.increment(delta),
+        'op': {'col': c, 'id': id, 'delta': delta},
+        'updatedAt': FieldValue.serverTimestamp(),
+      };
+
+  /// Commits a batch that changes a plan-counted record. The rules require the paired change of
+  /// usage/{wid}; if the counters do not exist yet (older workspace) the server creates them and
+  /// the batch is retried once. A refusal by the plan is turned into a clear message.
+  static Future<void> _commitCounted(String c, WriteBatch Function() build) async {
+    for (var attempt = 0; ; attempt++) {
+      try {
+        await build().commit();
+        return;
+      } on FirebaseException catch (e) {
+        if (e.code == 'not-found' && attempt == 0) {
+          await Billing.status(wid);
+          continue;
+        }
+        if (e.code == 'permission-denied') throw PlanLimitException.forKey(c);
+        rethrow;
+      }
+    }
+  }
+
+  /// Creates a product (or other counted record) together with its plan counter.
+  static Future<String> createCounted(String c, Map<String, dynamic> data, {String? label}) async {
+    final s = Session.instance;
+    if (s.readOnly) throw PlanLimitException.readOnly();
+    if (!s.canAdd(c)) throw PlanLimitException.forKey(c);
+    final ref = col(c).doc();
+    final payload = <String, dynamic>{
+      ...data,
+      'createdAt': FieldValue.serverTimestamp(),
+      'updatedAt': FieldValue.serverTimestamp(),
+      'createdBy': _uid,
+    };
+    await _commitCounted(c, () => fs.batch()
+      ..set(ref, payload)
+      ..update(usageRef, _countOp(c, ref.id, 1)));
+    log(c, ref.id, 'created', label ?? (data['name'] ?? '').toString());
+    return ref.id;
+  }
+
+  /// Deletes a counted record and frees its place on the plan. [extra] runs in the same batch.
+  static Future<void> removeCounted(String c, String id, {String? label, void Function(WriteBatch b)? extra}) async {
+    if (Session.instance.readOnly) throw PlanLimitException.readOnly();
+    await _commitCounted(c, () {
+      final b = fs.batch()
+        ..delete(col(c).doc(id))
+        ..update(usageRef, _countOp(c, id, -1));
+      extra?.call(b);
+      return b;
+    });
+    log(c, id, 'deleted', label ?? '');
+  }
+
   static Future<void> remove(String c, String id, {String? label}) async {
     await col(c).doc(id).delete();
     log(c, id, 'deleted', label ?? '');
@@ -179,4 +240,28 @@ class Db {
   }
 
   static String newId() => fs.collection('_').doc().id;
+}
+
+/// Thrown when the workspace's plan does not allow a change. The message says what to do.
+class PlanLimitException implements Exception {
+  final String message;
+  final bool upgrade;
+  const PlanLimitException(this.message, {this.upgrade = true});
+
+  factory PlanLimitException.forKey(String key) {
+    final s = Session.instance;
+    if (s.readOnly) return PlanLimitException.readOnly();
+    final l = s.limit(key);
+    final noun = key == C.members ? 'team member' : 'product';
+    if (l < 0) return const PlanLimitException('This change was refused. Refresh the page and try again.', upgrade: false);
+    return PlanLimitException('Your ${s.billing?.planName ?? 'current'} plan allows $l $noun${l == 1 ? '' : 's'}. '
+        '${s.isOwner ? 'Upgrade the plan' : 'Ask the workspace owner to upgrade the plan'} to add more.');
+  }
+
+  factory PlanLimitException.readOnly() => PlanLimitException(
+      'Your plan has ended, so this workspace is read-only. '
+      '${Session.instance.isOwner ? 'Choose a plan in Settings → Plan & billing' : 'Ask the workspace owner to choose a plan'} to make changes again.');
+
+  @override
+  String toString() => message;
 }

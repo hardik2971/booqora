@@ -25,6 +25,7 @@ import '../features/online_store/online_store_page.dart';
 import '../features/orders/order_editor_page.dart';
 import '../features/orders/orders_page.dart';
 import '../features/payments/pay_return_page.dart';
+import '../features/platform_admin/platform_admin_page.dart';
 import '../features/profile/profile_page.dart';
 import '../features/reports/report_page.dart';
 import '../features/reports/reports_page.dart';
@@ -128,6 +129,8 @@ GoRouter buildRouter(Session session) => GoRouter(
             _r('/settings/:section', (s) => SettingsPage(section: s.pathParameters['section']!)),
             _r('/profile', (_) => const ProfilePage()),
             _r('/assistant', (_) => const AssistantPage()),
+            _r('/platform', (_) => const PlatformAdminPage()),
+            _r('/platform/:tab', (s) => PlatformAdminPage(tab: s.pathParameters['tab']!)),
           ],
         ),
       ],
