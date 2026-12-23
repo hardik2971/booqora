@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 
@@ -291,28 +290,12 @@ class Session extends ChangeNotifier {
     if (fresh.emailVerified) await fresh.getIdToken(true);
   }
 
-  /// Account emails come from Booqora's own mail server in the Booqora design. If that service
-  /// is unreachable, Firebase's plain email is sent instead, so nobody is ever left without one.
-  /// A clear refusal (too soon again, bad address) is shown as it is.
-  static Future<bool> _brandedEmail(Map<String, dynamic> data) async {
-    try {
-      final res = await FirebaseFunctions.instanceFor(region: 'asia-south1')
-          .httpsCallable('accountEmailSend', options: HttpsCallableOptions(timeout: const Duration(seconds: 30)))
-          .call(data);
-      final r = res.data;
-      return r is Map && r['ok'] == true;
-    } on FirebaseFunctionsException catch (e) {
-      if (const ['resource-exhausted', 'invalid-argument'].contains(e.code)) rethrow;
-      return false;
-    } catch (_) {
-      return false;
-    }
-  }
-
+  /// Verification and password-reset emails are sent by Firebase Authentication itself, in the
+  /// Booqora template set up in the Firebase project (no mail server or password needed).
   Future<void> sendVerification() async {
     final u = _auth.currentUser;
     if (u == null) return;
-    if (!await _brandedEmail({'action': 'verify'})) await u.sendEmailVerification();
+    await u.sendEmailVerification();
     verificationSent = true;
     notifyListeners();
   }
@@ -346,9 +329,7 @@ class Session extends ChangeNotifier {
     }
   }
 
-  Future<void> resetPassword(String email) async {
-    if (!await _brandedEmail({'action': 'reset', 'email': email.trim()})) await _auth.sendPasswordResetEmail(email: email.trim());
-  }
+  Future<void> resetPassword(String email) => _auth.sendPasswordResetEmail(email: email.trim());
 
   Future<void> signOut() => _auth.signOut();
 
