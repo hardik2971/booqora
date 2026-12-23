@@ -96,6 +96,23 @@ test('reset: the owner of the address gets the Booqora reset email; unknown addr
   await rejects(c.call({ action: 'reset', email }), 'resource-exhausted');
 });
 
+test('when the mail server refuses the login, the app is told to use Firebase email and may retry at once', async () => {
+  const email = 'smtpdown@mail.test';
+  await aauth.createUser({ email, password: 'secret123', emailVerified: false, displayName: 'Ana' });
+  const c = client();
+  await signInWithEmailAndPassword(c.auth, email, 'secret123');
+  smtp.state.failAuth = true;
+  try {
+    assert.deepEqual(await c.call({ action: 'verify' }), { ok: false, fallback: true });
+    // The minute limit was released, so a retry is not refused.
+    assert.deepEqual(await c.call({ action: 'verify' }), { ok: false, fallback: true });
+    assert.deepEqual(await c.call({ action: 'reset', email }), { ok: false, fallback: true });
+  } finally {
+    smtp.state.failAuth = false;
+  }
+  assert.deepEqual(await c.call({ action: 'verify' }), { ok: true });
+});
+
 test('bad requests are refused', async () => {
   const c = client();
   await rejects(c.call({ action: 'reset', email: 'not-an-email' }), 'invalid-argument');

@@ -296,10 +296,11 @@ class Session extends ChangeNotifier {
   /// A clear refusal (too soon again, bad address) is shown as it is.
   static Future<bool> _brandedEmail(Map<String, dynamic> data) async {
     try {
-      await FirebaseFunctions.instanceFor(region: 'asia-south1')
+      final res = await FirebaseFunctions.instanceFor(region: 'asia-south1')
           .httpsCallable('accountEmailSend', options: HttpsCallableOptions(timeout: const Duration(seconds: 30)))
           .call(data);
-      return true;
+      final r = res.data;
+      return r is Map && r['ok'] == true;
     } on FirebaseFunctionsException catch (e) {
       if (const ['resource-exhausted', 'invalid-argument'].contains(e.code)) rethrow;
       return false;

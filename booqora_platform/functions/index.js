@@ -533,15 +533,15 @@ export const verifyPayment = onCall({ secrets: MAIL_SECRETS }, async (req) => {
 const APP_URL = () => env('APP_URL', 'https://booqora-platform.web.app').replace(/\/+$/, '');
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-/** One account email per address and kind each minute. Returns false when one was just sent. */
+/** One account email per address and kind each minute. Returns null when one was just sent. */
 async function accountMailAllowed(kind, email) {
   const ref = db.doc(`authMailThrottle/${crypto.createHash('sha256').update(`${kind}:${email}`).digest('hex')}`);
   return db.runTransaction(async (tx) => {
     const snap = await tx.get(ref);
     const last = snap.exists ? snap.data().at?.toMillis?.() || 0 : 0;
-    if (Date.now() - last < 60_000) return false;
+    if (Date.now() - last < 60_000) return null;
     tx.set(ref, { at: Timestamp.now(), kind });
-    return true;
+    return ref;
   });
 }
 
@@ -561,7 +561,8 @@ export const accountEmailSend = onCall({ secrets: MAIL_SECRETS }, async (req) =>
   } else {
     throw new HttpsError('invalid-argument', 'Unknown email action.');
   }
-  if (!(await accountMailAllowed(action, email))) {
+  const slot = await accountMailAllowed(action, email);
+  if (!slot) {
     throw new HttpsError('resource-exhausted', 'An email was just sent. Check your inbox (and spam), or try again in a minute.');
   }
   let user;
@@ -576,8 +577,11 @@ export const accountEmailSend = onCall({ secrets: MAIL_SECRETS }, async (req) =>
   try {
     await (await mailer()).sendMail({ from: `"Booqora" <${MAIL_FROM_ADDRESS.value()}>`, to: email, subject: mail.subject, text: mail.text, html: mail.html });
   } catch (e) {
-    logger.error('accountEmail failed', e);
-    throw new HttpsError('internal', 'The email could not be sent right now. Please try again.');
+    // The mail server refused (for example a revoked SMTP password). Free the slot and let the
+    // app send Firebase's own email instead, so the person still gets a link.
+    logger.error('accountEmail failed; the app falls back to Firebase email', e);
+    await slot.delete().catch(() => {});
+    return { ok: false, fallback: true };
   }
   return { ok: true };
 });
