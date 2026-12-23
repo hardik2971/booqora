@@ -572,7 +572,18 @@ export const accountEmailSend = onCall({ secrets: MAIL_SECRETS }, async (req) =>
     if (e.code === 'auth/user-not-found') return { ok: true };
     throw e;
   }
-  const link = action === 'verify' ? await getAuth().generateEmailVerificationLink(email) : await getAuth().generatePasswordResetLink(email);
+  let link;
+  try {
+    link = action === 'verify' ? await getAuth().generateEmailVerificationLink(email) : await getAuth().generatePasswordResetLink(email);
+  } catch (e) {
+    await slot.delete().catch(() => {});
+    // Firebase limits how many links one account can get in a short time.
+    if (/TOO_MANY_ATTEMPTS|too-many-requests/i.test(`${e.code} ${e.message}`)) {
+      throw new HttpsError('resource-exhausted', 'Too many emails were requested for this account. Please wait about an hour, then try once more.');
+    }
+    logger.error('accountEmail link failed', e);
+    return { ok: false, fallback: true };
+  }
   const mail = accountEmail(action, { appUrl: APP_URL(), email, firstName: (user.displayName || '').trim().split(/\s+/)[0], link });
   try {
     await (await mailer()).sendMail({ from: `"Booqora" <${MAIL_FROM_ADDRESS.value()}>`, to: email, subject: mail.subject, text: mail.text, html: mail.html });
